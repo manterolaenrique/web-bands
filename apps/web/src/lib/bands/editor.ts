@@ -311,11 +311,9 @@ export function mergeEditorValues(initialValues: BandEditorValues, snapshot: Par
       ...snapshot.presentation,
       sectionOrder: snapshot.presentation?.sectionOrder || initialValues.presentation.sectionOrder,
     },
-    internalKit: {
-      ...initialValues.internalKit,
-      ...snapshot.internalKit,
-      keyLinks: snapshot.internalKit?.keyLinks || initialValues.internalKit.keyLinks,
-    },
+    // SEC-4: los borradores locales anteriores podian contener el kit interno.
+    // Se ignora: el kit privado se edita solo en el Centro de prensa (Supabase).
+    internalKit: initialValues.internalKit,
     seo: {
       ...initialValues.seo,
       ...snapshot.seo,

@@ -151,6 +151,21 @@ describe('login actions', () => {
     ).rejects.toThrow('NEXT_REDIRECT:/login?message=login-rate-limited')
   })
 
+  it('distinguishes a rate limit service outage from a blocked user (R-5)', async () => {
+    mockConsumeRateLimit.mockResolvedValue({
+      allowed: false,
+      status: 'unavailable',
+      keyHash: 'unavailable-key',
+      remaining: 0,
+      resetAt: null,
+      retryAfterSeconds: 30,
+    })
+
+    await expect(
+      signIn(createFormData({email: 'demo@example.com', password: 'password123'}))
+    ).rejects.toThrow('NEXT_REDIRECT:/login?message=login-unavailable')
+  })
+
   it('starts the Google OAuth flow and preserves the safe return path', async () => {
     const signInWithOAuth = vi.fn().mockResolvedValue({
       data: {

@@ -23,7 +23,7 @@ const ALLOWED_ARRAY_IMAGE_FIELDS = {
   },
 } as const
 
-const BAND_DOCUMENT_SHAPE = {
+export const BAND_DOCUMENT_SHAPE = {
   colores: {},
   hero: {},
   about: {
@@ -52,9 +52,6 @@ const BAND_DOCUMENT_SHAPE = {
   },
   presentation: {
     sectionOrder: [],
-  },
-  internalKit: {
-    keyLinks: [],
   },
   seo: {},
 } as const
@@ -108,7 +105,8 @@ export async function upsertBandDocument(
   bandId: string,
   input: BandUpdateInput,
   userId: string,
-  syncedAt = new Date().toISOString()
+  syncedAt = new Date().toISOString(),
+  options: {syncVersion?: number} = {}
 ) {
   const client = getSanityWriteClient()
   const patch = toSanityBandSet(input, syncedAt)
@@ -133,6 +131,9 @@ export async function upsertBandDocument(
       ...patch,
       bandId,
       updatedBy: userId,
+      // SEC-2a: la versión de identidad con la que se publicó. Sin ella, la reconciliación no puede
+      // distinguir un guardado viejo de uno posterior.
+      ...(options.syncVersion === undefined ? {} : {syncVersion: options.syncVersion}),
     })
 
   if (unsetPaths.length > 0) {

@@ -49,7 +49,6 @@ export type BandAudioTrackSummary = {
   description?: string
   relatedSongTitle?: string
   storageBucket: string
-  storagePath: string
   originalFileName: string
   mimeType: string
   fileSizeBytes: number
@@ -175,7 +174,8 @@ export const trackUploadCompleteSchema = trackMetadataSchema.extend({
   playlistId: optionalPlaylistId,
   upload: z.object({
     trackId: z.string().uuid(),
-    storagePath: requiredTrimmedString(1, 1024),
+    // Opcional y solo informativo: el servidor recalcula la ruta y la compara (SEC-1).
+    storagePath: requiredTrimmedString(1, 1024).optional(),
     originalFileName: requiredTrimmedString(1, 255),
     mimeType: requiredTrimmedString(3, 120),
     fileSizeBytes: z.number().int().positive().max(50 * 1024 * 1024),

@@ -1,6 +1,6 @@
 import {createClient} from '@sanity/client'
 
-import {getSanityWriteToken, sanityEnv} from '@/lib/env'
+import {getSanityWriteToken, readServerSecret, sanityEnv} from '@/lib/env'
 
 export const publicSanityClient = createClient({
   projectId: sanityEnv.projectId,
@@ -10,12 +10,7 @@ export const publicSanityClient = createClient({
 })
 
 function resolveSanityServerToken() {
-  const readToken = process.env.SANITY_API_READ_TOKEN?.trim()
-  if (readToken && readToken !== 'sk_sanity_read_token_optional') {
-    return readToken
-  }
-
-  return process.env.SANITY_API_WRITE_TOKEN?.trim()
+  return readServerSecret(process.env.SANITY_API_READ_TOKEN) ?? readServerSecret(process.env.SANITY_API_WRITE_TOKEN)
 }
 
 export function getServerSanityClient() {

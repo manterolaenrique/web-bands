@@ -23,6 +23,15 @@ const AUTH_MESSAGE_CONTENT: Record<
     tone: 'warning',
     message: 'Demasiados intentos por ahora. Espera unos minutos antes de volver a intentar.',
   },
+  // R-5: el servicio de límites no responde. No es un castigo al usuario: se pide reintentar.
+  'auth-unexpected-error': {
+    tone: 'error',
+    message: 'No pudimos completar la operacion. Intenta de nuevo en unos minutos.',
+  },
+  'login-unavailable': {
+    tone: 'error',
+    message: 'No podemos procesar el acceso en este momento. Intenta de nuevo en unos minutos.',
+  },
   'google-auth-unavailable': {
     tone: 'error',
     message: 'Google no esta disponible para iniciar sesion en este momento. Intenta con email y password.',
@@ -62,12 +71,8 @@ export function resolveAuthMessage(message: string | undefined) {
     return null
   }
 
-  return (
-    AUTH_MESSAGE_CONTENT[message] || {
-      tone: 'error',
-      message,
-    }
-  )
+  // R5-b: un código desconocido (p. ej. de la URL) nunca se refleja tal cual.
+  return AUTH_MESSAGE_CONTENT[message] || AUTH_MESSAGE_CONTENT['auth-unexpected-error']
 }
 
 export function toAuthMessageCode(message: string) {
@@ -93,5 +98,6 @@ export function toAuthMessageCode(message: string) {
     return 'email-invalid'
   }
 
-  return message
+  // R5-b: no devolver el texto crudo de Supabase (viaja en la URL y puede filtrar detalles internos).
+  return 'auth-unexpected-error'
 }

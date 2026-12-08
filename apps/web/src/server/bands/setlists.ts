@@ -425,6 +425,25 @@ export async function getBandSetlistEditorPayload(
   }
 }
 
+// Ruta de Storage del logo para generar el PDF. Solo servidor: nunca viaja al cliente (SEC-1).
+export async function loadBandPressLogoStoragePath(bandId: string, assetId: string) {
+  const supabase = await createClient()
+  const {data, error} = await supabase
+    .from('band_private_assets')
+    .select('storage_bucket, storage_path')
+    .eq('band_id', bandId)
+    .eq('id', assetId)
+    .eq('kind', 'logo')
+    .maybeSingle()
+
+  if (error) {
+    throw new BandServiceError('The selected setlist logo could not be loaded.', 500)
+  }
+
+  const row = data as {storage_bucket: string; storage_path: string} | null
+  return row ? {storageBucket: row.storage_bucket, storagePath: row.storage_path} : null
+}
+
 export async function getBandSetlistPrintPayload(
   userId: string,
   bandId: string,

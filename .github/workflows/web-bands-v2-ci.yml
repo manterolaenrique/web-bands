@@ -1,9 +1,13 @@
 name: Web Bands V2 CI
 
+# Sin secretos de producción. El E2E corre contra Supabase LOCAL (Docker, CLI) y Sanity en solo lectura.
+# Los pull requests de forks tampoco reciben secretos (no hay ninguno que reciban).
+
 on:
   pull_request:
     paths:
       - 'apps/web/**'
+      - 'packages/**'
       - 'supabase/**'
       - 'docs/**'
       - '.github/workflows/web-bands-v2-ci.yml'
@@ -13,6 +17,7 @@ on:
       - feature/**
     paths:
       - 'apps/web/**'
+      - 'packages/**'
       - 'supabase/**'
       - 'docs/**'
       - '.github/workflows/web-bands-v2-ci.yml'
@@ -20,20 +25,15 @@ on:
 jobs:
   validate-v2:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: apps/web
     env:
-      NEXT_PUBLIC_SITE_URL: ${{ secrets.WEB_BANDS_V2_SITE_URL }}
-      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.WEB_BANDS_V2_SUPABASE_URL }}
-      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.WEB_BANDS_V2_SUPABASE_PUBLISHABLE_KEY }}
-      NEXT_PUBLIC_SANITY_PROJECT_ID: ${{ secrets.WEB_BANDS_V2_SANITY_PROJECT_ID }}
-      NEXT_PUBLIC_SANITY_DATASET: ${{ secrets.WEB_BANDS_V2_SANITY_DATASET }}
-      NEXT_PUBLIC_SANITY_API_VERSION: ${{ secrets.WEB_BANDS_V2_SANITY_API_VERSION }}
-      SANITY_API_WRITE_TOKEN: ${{ secrets.WEB_BANDS_V2_SANITY_API_WRITE_TOKEN }}
-      SUPABASE_SECRET_KEY: ${{ secrets.WEB_BANDS_V2_SUPABASE_SECRET_KEY }}
-      RESEND_API_KEY: ${{ secrets.WEB_BANDS_V2_RESEND_API_KEY }}
-      EMAIL_FROM: ${{ secrets.WEB_BANDS_V2_EMAIL_FROM }}
+      # Identificadores públicos de producción (no son secretos). Solo sirven para que el guard E2E
+      # verifique que el entorno de prueba NO apunta a ellos.
+      WEB_BANDS_PRODUCTION_SUPABASE_REF: ${{ vars.WEB_BANDS_V2_PRODUCTION_SUPABASE_REF }}
+      WEB_BANDS_PRODUCTION_SANITY: ${{ vars.WEB_BANDS_V2_PRODUCTION_SANITY }}
       E2E_REQUIRE_AUTH: 'true'
 
     steps:
@@ -45,9 +45,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+          cache-dependency-path: package-lock.json
 
+      # ARQ-5: un único lockfile, el del workspace raíz (apps/web y packages/* dependen de él).
       - name: Install dependencies
+        working-directory: .
         run: npm ci
 
       - name: Install Playwright browser
@@ -62,8 +64,51 @@ jobs:
       - name: Unit tests
         run: npm run test
 
-      - name: Production build
-        run: npm run build
+      # Supabase local: misma versión de CLI que el proyecto usa en local (no se instala en package.json).
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.122.1
 
+      - name: Start local Supabase stack
+        working-directory: .
+        run: supabase start
+
+      # Genera el archivo de pruebas a partir del stack local. Nunca imprime valores.
+      - name: Write E2E environment from local stack
+        working-directory: .
+        env:
+          SANITY_PROJECT_ID: ${{ vars.WEB_BANDS_V2_SANITY_PROJECT_ID }}
+          SANITY_DATASET: ${{ vars.WEB_BANDS_V2_SANITY_DATASET }}
+          SANITY_API_VERSION: ${{ vars.WEB_BANDS_V2_SANITY_API_VERSION }}
+        run: |
+          set -euo pipefail
+          supabase status -o env > "$RUNNER_TEMP/supabase.env"
+          set -a
+          . "$RUNNER_TEMP/supabase.env"
+          set +a
+          publishable="${PUBLISHABLE_KEY:-${ANON_KEY:-}}"
+          secret="${SECRET_KEY:-${SERVICE_ROLE_KEY:-}}"
+          {
+            echo "WEB_BANDS_E2E_TARGET=local"
+            echo "NEXT_PUBLIC_SITE_URL=http://localhost:3100"
+            echo "PLAYWRIGHT_BASE_URL=http://localhost:3100"
+            echo "NEXT_PUBLIC_SUPABASE_URL=${API_URL}"
+            echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=${publishable}"
+            echo "SUPABASE_SECRET_KEY=${secret}"
+            echo "NEXT_PUBLIC_SANITY_PROJECT_ID=${SANITY_PROJECT_ID}"
+            echo "NEXT_PUBLIC_SANITY_DATASET=${SANITY_DATASET}"
+            echo "E2E_SANITY_DATASET=${SANITY_DATASET}"
+            echo "NEXT_PUBLIC_SANITY_API_VERSION=${SANITY_API_VERSION}"
+            echo "E2E_SANITY_WRITE=false"
+          } > apps/web/.env.e2e.local
+          rm -f "$RUNNER_TEMP/supabase.env"
+
+      # Playwright compila la app con este mismo entorno (webServer: npm run build && npm run start).
       - name: Strict end-to-end tests
         run: npm run test:e2e:strict
+
+      - name: Stop local Supabase stack
+        if: always()
+        working-directory: .
+        run: supabase stop --no-backup

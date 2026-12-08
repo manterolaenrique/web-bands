@@ -191,6 +191,10 @@ export type SupabaseBand = {
   created_by: string | null
   created_at: string
   updated_at: string
+  // SEC-2a: versión de la identidad (nombre, slug, estado) reservada en Supabase y si aún no llegó a Sanity.
+  // Opcionales: las filas antiguas y los fixtures de tests pueden no traerlas.
+  sanity_sync_version?: number
+  sanity_sync_pending?: boolean
 }
 
 export type BandProfile = {

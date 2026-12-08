@@ -86,7 +86,13 @@ vi.mock('@/lib/env', () => ({
   siteUrl: 'https://web-bands.vercel.app',
 }))
 
-import {acceptBandInvite, createBandInvite} from './team-actions'
+import {
+  acceptBandInvite,
+  createBandInvite,
+  removeBandMember,
+  revokeBandInvite,
+  updateBandMemberRole,
+} from './team-actions'
 
 function createFormData(values: Record<string, string>) {
   const formData = new FormData()
@@ -357,8 +363,28 @@ describe('team actions', () => {
     ).rejects.toThrow('NEXT_REDIRECT:/dashboard/bands/band-1?message=team-action-rate-limited')
   })
 
+  it('rejects acceptance when the invited email is not confirmed (SEC-3a)', async () => {
+    mockRequireUser.mockResolvedValue({id: 'user-3', email: 'invitee@example.com', email_confirmed_at: null})
+    mockCreateAdminClient.mockReturnValue(
+      createAdminMock({
+        inviteForAccept: {
+          id: 'invite-1',
+          band_id: 'band-1',
+          email: 'invitee@example.com',
+          role: 'owner',
+          expires_at: '2099-05-30T18:00:00.000Z',
+          accepted_at: null,
+        },
+      })
+    )
+
+    await expect(
+      acceptBandInvite(createFormData({inviteId: 'invite-1', returnTo: '/dashboard'}))
+    ).rejects.toThrow('NEXT_REDIRECT:/dashboard?message=invite-accept-error')
+  })
+
   it('rejects acceptance when the authenticated email does not match the invite', async () => {
-    mockRequireUser.mockResolvedValue({id: 'user-2', email: 'other@example.com'})
+    mockRequireUser.mockResolvedValue({id: 'user-2', email: 'other@example.com', email_confirmed_at: '2026-01-01T00:00:00Z'})
     mockCreateAdminClient.mockReturnValue(
       createAdminMock({
         inviteForAccept: {
@@ -380,5 +406,51 @@ describe('team actions', () => {
         })
       )
     ).rejects.toThrow('NEXT_REDIRECT:/dashboard?message=invite-email-mismatch')
+  })
+
+  describe('returnTo validation (SEC-5)', () => {
+    const maliciousReturnTos = [
+      '/\\evil.example',
+      '//evil.example',
+      'https://evil.example',
+      '/..//evil.example',
+      '/\t/evil.example',
+    ]
+
+    it.each(maliciousReturnTos)('createBandInvite ignores the malicious returnTo %j', async (returnTo) => {
+      await expect(
+        createBandInvite(createFormData({bandId: 'band-1', email: 'invitee@example.com', role: 'nope', returnTo}))
+      ).rejects.toThrow('NEXT_REDIRECT:/dashboard/bands/band-1?message=invite-role-invalid')
+    })
+
+    it.each(maliciousReturnTos)('updateBandMemberRole ignores the malicious returnTo %j', async (returnTo) => {
+      await expect(updateBandMemberRole(createFormData({bandId: 'band-1', returnTo}))).rejects.toThrow(
+        'NEXT_REDIRECT:/dashboard/bands/band-1?message=member-update-error'
+      )
+    })
+
+    it.each(maliciousReturnTos)('removeBandMember ignores the malicious returnTo %j', async (returnTo) => {
+      await expect(removeBandMember(createFormData({bandId: 'band-1', returnTo}))).rejects.toThrow(
+        'NEXT_REDIRECT:/dashboard/bands/band-1?message=member-remove-error'
+      )
+    })
+
+    it.each(maliciousReturnTos)('revokeBandInvite ignores the malicious returnTo %j', async (returnTo) => {
+      await expect(revokeBandInvite(createFormData({bandId: 'band-1', returnTo}))).rejects.toThrow(
+        'NEXT_REDIRECT:/dashboard/bands/band-1?message=invite-revoke-error'
+      )
+    })
+
+    it.each(maliciousReturnTos)('acceptBandInvite ignores the malicious returnTo %j', async (returnTo) => {
+      await expect(acceptBandInvite(createFormData({returnTo}))).rejects.toThrow(
+        'NEXT_REDIRECT:/dashboard?message=invite-accept-error'
+      )
+    })
+
+    it('keeps a safe internal returnTo', async () => {
+      await expect(
+        removeBandMember(createFormData({bandId: 'band-1', returnTo: '/dashboard/bands/band-1/team?tab=members'}))
+      ).rejects.toThrow('NEXT_REDIRECT:/dashboard/bands/band-1/team?tab=members&message=member-remove-error')
+    })
   })
 })

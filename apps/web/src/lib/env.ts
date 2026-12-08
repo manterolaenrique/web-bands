@@ -37,6 +37,17 @@ export function assertSupabasePublicConfig() {
   }
 }
 
+// Valor que escribe el guard E2E (scripts/lib/e2e-env-guard.mjs) para neutralizar secretos de producción.
+// No es un token: debe tratarse como "no configurado", nunca enviarse a Sanity.
+export const E2E_DISABLED_SECRET = '__disabled_in_e2e__'
+const PLACEHOLDER_SECRETS = new Set([E2E_DISABLED_SECRET, 'sk_sanity_read_token_optional'])
+
+export function readServerSecret(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  if (!trimmed || PLACEHOLDER_SECRETS.has(trimmed)) return undefined
+  return trimmed
+}
+
 export function getSanityWriteToken() {
-  return process.env.SANITY_API_WRITE_TOKEN
+  return readServerSecret(process.env.SANITY_API_WRITE_TOKEN)
 }

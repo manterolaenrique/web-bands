@@ -8,6 +8,8 @@ export type E2EFixture = {
     email: string
     password: string
   } | null
+  // false en E2E local: Sanity es solo lectura, así que los tests que guardan contenido se saltan.
+  sanityWritable?: boolean
   band: {
     id: string
     name: string

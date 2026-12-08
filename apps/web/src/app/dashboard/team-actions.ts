@@ -4,6 +4,7 @@ import {redirect} from 'next/navigation'
 import {isRedirectError} from 'next/dist/client/components/redirect-error'
 
 import {canManageBand, getMembershipRole} from '@/lib/auth/permissions'
+import {appendQueryParams, resolveSafeReturnTo} from '@/lib/auth/return-to'
 import {
   canAssignMemberRole,
   canRemoveMemberRole,
@@ -35,16 +36,10 @@ function parseMemberRole(value: FormDataEntryValue | null) {
   return VALID_MEMBER_ROLES.has(value as BandMemberRole) ? (value as BandMemberRole) : null
 }
 
-function appendMessage(pathname: string, message: string) {
-  const [base, rawQuery] = pathname.split('?')
-  const params = new URLSearchParams(rawQuery || '')
-  params.set('message', message)
-  const query = params.toString()
-  return query ? `${base}?${query}` : base
-}
-
 function redirectWithMessage(returnTo: string, message: string): never {
-  redirect(appendMessage(returnTo, message))
+  // Se vuelve a validar aca para que ningun redirect de este modulo dependa de que
+  // el llamador haya saneado returnTo (SEC-5).
+  redirect(appendQueryParams(resolveSafeReturnTo(returnTo), {message}))
 }
 
 async function enforceTeamActionRateLimit({
@@ -73,7 +68,7 @@ async function enforceTeamActionRateLimit({
       userId,
     })
 
-    redirectWithMessage(returnTo, 'team-action-rate-limited')
+    redirectWithMessage(returnTo, rateLimitResult.status === 'unavailable' ? 'team-action-unavailable' : 'team-action-rate-limited')
   }
 }
 
@@ -150,7 +145,7 @@ async function sendInviteEmailOrLog({
 
 export async function createBandInvite(formData: FormData) {
   const bandId = String(formData.get('bandId') || '')
-  const returnTo = String(formData.get('returnTo') || `/dashboard/bands/${bandId}`)
+  const returnTo = resolveSafeReturnTo(formData.get('returnTo'), `/dashboard/bands/${bandId}`)
   const rawEmail = String(formData.get('email') || '')
   const inviteRole = parseMemberRole(formData.get('role'))
   const requestContext = await getServerActionRequestContext()
@@ -342,7 +337,7 @@ export async function createBandInvite(formData: FormData) {
 export async function updateBandMemberRole(formData: FormData) {
   const bandId = String(formData.get('bandId') || '')
   const memberUserId = String(formData.get('memberUserId') || '')
-  const returnTo = String(formData.get('returnTo') || `/dashboard/bands/${bandId}`)
+  const returnTo = resolveSafeReturnTo(formData.get('returnTo'), `/dashboard/bands/${bandId}`)
   const nextRole = parseMemberRole(formData.get('role'))
   const requestContext = await getServerActionRequestContext()
 
@@ -437,7 +432,7 @@ export async function updateBandMemberRole(formData: FormData) {
 export async function removeBandMember(formData: FormData) {
   const bandId = String(formData.get('bandId') || '')
   const memberUserId = String(formData.get('memberUserId') || '')
-  const returnTo = String(formData.get('returnTo') || `/dashboard/bands/${bandId}`)
+  const returnTo = resolveSafeReturnTo(formData.get('returnTo'), `/dashboard/bands/${bandId}`)
   const requestContext = await getServerActionRequestContext()
 
   if (!bandId || !memberUserId) {
@@ -528,7 +523,7 @@ export async function removeBandMember(formData: FormData) {
 export async function revokeBandInvite(formData: FormData) {
   const bandId = String(formData.get('bandId') || '')
   const inviteId = String(formData.get('inviteId') || '')
-  const returnTo = String(formData.get('returnTo') || `/dashboard/bands/${bandId}`)
+  const returnTo = resolveSafeReturnTo(formData.get('returnTo'), `/dashboard/bands/${bandId}`)
   const requestContext = await getServerActionRequestContext()
 
   if (!bandId || !inviteId) {
@@ -602,7 +597,7 @@ export async function revokeBandInvite(formData: FormData) {
 
 export async function acceptBandInvite(formData: FormData) {
   const inviteId = String(formData.get('inviteId') || '')
-  const returnTo = String(formData.get('returnTo') || '/dashboard')
+  const returnTo = resolveSafeReturnTo(formData.get('returnTo'))
   const requestContext = await getServerActionRequestContext()
 
   if (!inviteId) {
@@ -613,6 +608,12 @@ export async function acceptBandInvite(formData: FormData) {
   const userEmail = normalizeInviteEmail(user.email || '')
 
   if (!userEmail) {
+    redirectWithMessage(returnTo, 'invite-accept-error')
+  }
+
+  // SEC-3a: sin email confirmado, cualquiera podía registrarse con el email invitado y aceptar
+  // la invitación (incluida una de owner). Solo se acepta con la dirección verificada.
+  if (!user.email_confirmed_at) {
     redirectWithMessage(returnTo, 'invite-accept-error')
   }
 

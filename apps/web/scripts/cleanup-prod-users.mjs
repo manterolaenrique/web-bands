@@ -65,23 +65,10 @@ async function main() {
   fs.writeFileSync(OUT, lines.join('\n'))
   console.log('SQL dry-run guardado en', OUT)
   if (CONFIRM) {
-    const execOut = OUT.replace(/\.sql$/i, '.exec.sql')
-    const execLines = []
-    execLines.push('-- EXECUTABLE cleanup SQL - USE WITH CAUTION')
-    execLines.push('BEGIN;')
-    for (const u of users) {
-      const id = u.id
-      const email = u.email || ''
-      execLines.push(`DELETE FROM public.band_invites WHERE created_by = '${id}' OR email = '${email}';`)
-      execLines.push(`DELETE FROM public.band_memberships WHERE user_id = '${id}';`)
-      execLines.push(`DELETE FROM public.bands WHERE created_by = '${id}';`)
-      execLines.push(`DELETE FROM public.profiles WHERE id = '${id}';`)
-      execLines.push(`-- DELETE FROM auth.users WHERE id = '${id}'; -- handle via Supabase admin API if required`)
-      execLines.push('')
-    }
-    execLines.push('COMMIT;')
-    fs.writeFileSync(execOut, execLines.join('\n'))
-    console.log('SQL ejecutable guardado en', execOut)
+    // SEGURIDAD: el SQL ejecutable se desactivó. Lista TODOS los usuarios de Auth sin filtro y
+    // generaría DELETE sobre bandas, membresías e invitaciones reales. Ver docs/audit/06-estrategia-testing.md §7.
+    console.error('--confirm=true está desactivado: este script solo genera el SQL de simulación (dry-run).')
+    process.exit(2)
   }
 }
 

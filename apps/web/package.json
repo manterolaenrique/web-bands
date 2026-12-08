@@ -27,11 +27,11 @@
     "@supabase/supabase-js": "^2.106.1",
     "@vercel/speed-insights": "^2.0.0",
     "@web-bands/bands-domain": "file:../../packages/bands-domain",
-    "next": "^16.2.6",
+    "next": "^16.5.1",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "resend": "^6.12.4",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",
@@ -39,7 +39,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "eslint": "^9.39.1",
-    "eslint-config-next": "^16.2.6",
+    "eslint-config-next": "^16.5.1",
     "playwright": "^1.60.0",
     "typescript": "^5.9.3",
     "vitest": "^4.0.14"

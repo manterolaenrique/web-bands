@@ -40,6 +40,10 @@ const DASHBOARD_MESSAGES: Record<string, DashboardFlash> = {
     tone: 'warning',
     message: 'Hiciste demasiadas acciones de equipo por ahora. Espera unos minutos antes de volver a intentar.',
   },
+  'team-action-unavailable': {
+    tone: 'error',
+    message: 'No podemos guardar cambios de equipo en este momento. Intenta de nuevo en unos minutos.',
+  },
   'invite-membership-exists': {
     tone: 'warning',
     message: 'Ese usuario ya pertenece a la banda.',

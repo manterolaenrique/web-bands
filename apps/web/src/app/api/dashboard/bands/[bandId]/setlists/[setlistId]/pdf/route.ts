@@ -1,7 +1,8 @@
 import {NextRequest, NextResponse} from 'next/server'
 
+import {isBandStorageLocation} from '@/lib/storage/band-storage-paths'
 import {createAdminClient} from '@/lib/supabase/admin'
-import {getBandSetlistPrintPayload} from '@/server/bands/setlists'
+import {getBandSetlistPrintPayload, loadBandPressLogoStoragePath} from '@/server/bands/setlists'
 import {renderBandSetlistPdf} from '@/server/bands/setlist-pdf'
 import {BandServiceError} from '@/server/bands/service-error'
 
@@ -31,7 +32,12 @@ export function buildSetlistPdfFileName(bandName: string, title: string, showDat
   return `${safeBand}-${safeTitle}-${showDate}.pdf`
 }
 
-async function loadLogoDataUrl(storageBucket: string, storagePath: string, mimeType: string) {
+async function loadLogoDataUrl(bandId: string, storageBucket: string, storagePath: string, mimeType: string) {
+  // Solo se descarga un logo con la forma canonica de esta banda (SEC-1).
+  if (!isBandStorageLocation(storageBucket, storagePath, bandId, 'press-asset')) {
+    throw new BandServiceError('The selected setlist logo could not be loaded.', 500)
+  }
+
   const admin = createAdminClient()
   const {data, error} = await admin.storage.from(storageBucket).download(storagePath)
   if (error || !data) {
@@ -56,8 +62,9 @@ export async function GET(_request: NextRequest, context: RouteContext) {
       return NextResponse.json({message: 'Setlist not found.'}, {status: 404})
     }
 
-    const logoDataUrl = payload.logo
-      ? await loadLogoDataUrl(payload.logo.storageBucket, payload.logo.storagePath, payload.logo.mimeType)
+    const logoSource = payload.logo ? await loadBandPressLogoStoragePath(bandId, payload.logo.id) : null
+    const logoDataUrl = payload.logo && logoSource
+      ? await loadLogoDataUrl(bandId, logoSource.storageBucket, logoSource.storagePath, payload.logo.mimeType)
       : null
     const pdf = await renderBandSetlistPdf(payload, logoDataUrl)
     const fileName = buildSetlistPdfFileName(

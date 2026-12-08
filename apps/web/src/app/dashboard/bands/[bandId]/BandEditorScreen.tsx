@@ -56,6 +56,7 @@ export async function BandEditorScreen({
           initialImages={payload.initialImages}
           previewBandBase={payload.previewBandBase}
           initialServerSavedAt={payload.initialServerSavedAt}
+          initialSyncPending={payload.syncPending}
           routeSection={routeSection}
           canManage={payload.canManage}
         />

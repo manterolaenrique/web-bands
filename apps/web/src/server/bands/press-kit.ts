@@ -1,4 +1,7 @@
+import {removeBandStorageObject} from '@/lib/storage/band-storage-guard'
 import type {
+  BandInternalKit,
+  BandInternalKitLink,
   BandPressKitPayload,
   BandPrivateAsset,
   BandPrivateAssetKind,
@@ -18,11 +21,16 @@ import {isSupabaseAdminConfigured} from '@/lib/env'
 import {writeAuditLog} from '@/lib/server/audit'
 import {logServerError, logServerWarning} from '@/lib/server/log'
 import {consumeRateLimit, getRateLimitHeaders, RATE_LIMIT_POLICIES} from '@/lib/server/rate-limit'
+import {
+  isBandStorageLocation,
+  isBandStoragePath,
+  sanitizeStorageBase,
+  sanitizeStorageExtension,
+} from '@/lib/storage/band-storage-paths'
 import {createAdminClient} from '@/lib/supabase/admin'
 import {createClient} from '@/lib/supabase/server'
 import {getBandEditorPayload} from './editor-payload'
 import {BandServiceError} from './service-error'
-import {updateBand} from './update-band'
 
 type RequestContext = {
   ip: string | null
@@ -52,6 +60,23 @@ const PRESS_KIT_SHARE_PRESET_SECONDS: Record<PressKitSharePreset, number> = {
   '24h': 60 * 60 * 24,
   '7d': 60 * 60 * 24 * 7,
 }
+type PressKitRow = {
+  band_id: string
+  short_pitch: string | null
+  bio_short: string | null
+  bio_long: string | null
+  share_notes: string | null
+  contact_name: string | null
+  contact_email: string | null
+  contact_phone: string | null
+  booking_notes: string | null
+  key_links: BandInternalKitLink[] | null
+  updated_at: string
+}
+
+const PRESS_KIT_TABLE = 'band_press_kits'
+const PRESS_KIT_SELECT_FIELDS =
+  'band_id, short_pitch, bio_short, bio_long, share_notes, contact_name, contact_email, contact_phone, booking_notes, key_links, updated_at' as const
 const PRIVATE_ASSET_SELECT_FIELDS =
   'id, band_id, kind, label, storage_bucket, storage_path, original_file_name, mime_type, file_size_bytes, uploaded_by, created_at, updated_at' as const
 
@@ -66,6 +91,16 @@ function isMissingPressKitTableError(error: unknown) {
   return candidate.code === '42P01' || candidate.code === 'PGRST205' || haystack.includes('band_private_assets')
 }
 
+/** Solo "la tabla no existe" (migracion sin aplicar); nunca errores de permisos. */
+function isMissingTableError(error: unknown) {
+  const code = (error as {code?: string} | null)?.code
+  return code === '42P01' || code === 'PGRST205'
+}
+
+function isPermissionDeniedError(error: unknown) {
+  return (error as {code?: string} | null)?.code === '42501'
+}
+
 function isMissingPressKitStorageError(error: unknown) {
   if (!error || typeof error !== 'object') {
     return false
@@ -78,7 +113,7 @@ function isMissingPressKitStorageError(error: unknown) {
 }
 
 function getMissingPressKitInfrastructureMessage() {
-  return 'The press kit storage is not installed in this environment yet. Apply the Supabase migration for band_press_assets first.'
+  return 'The press kit storage is not installed in this environment yet. Apply the Supabase migrations for band_press_assets and band_press_kits first.'
 }
 
 function requirePressKitAdminClient() {
@@ -105,9 +140,10 @@ function getFileExtension(fileName: string) {
   return parts.length > 1 ? parts.pop()?.toLowerCase() || '' : ''
 }
 
+// Ruta canonica de un activo de prensa: la construye solo el servidor (SEC-1).
 function buildPrivateAssetStoragePath(bandId: string, assetId: string, originalFileName: string) {
-  const extension = getFileExtension(originalFileName) || 'png'
-  const safeBase = slugifySegment(originalFileName.replace(/\.[^.]+$/, '')) || 'logo'
+  const extension = sanitizeStorageExtension(getFileExtension(originalFileName), 'png')
+  const safeBase = sanitizeStorageBase(slugifySegment(originalFileName.replace(/\.[^.]+$/, '')), 'logo')
   return `${bandId}/${assetId}/${safeBase}.${extension}`
 }
 
@@ -125,7 +161,6 @@ function toPrivateAsset(row: PrivateAssetRow, previewUrl?: string | null): BandP
     kind: row.kind,
     label: row.label,
     storageBucket: row.storage_bucket,
-    storagePath: row.storage_path,
     originalFileName: row.original_file_name,
     mimeType: row.mime_type,
     fileSizeBytes: row.file_size_bytes,
@@ -136,13 +171,16 @@ function toPrivateAsset(row: PrivateAssetRow, previewUrl?: string | null): BandP
   }
 }
 
-async function removePrivateAssetStorageObject(storagePath: string) {
-  try {
-    const supabase = await createClient()
-    await supabase.storage.from(PRESS_KIT_BUCKET).remove([storagePath])
-  } catch {
-    // Best-effort cleanup.
-  }
+// SEC-1: borrado por el guard compartido. El cliente de usuario respeta las políticas de Storage.
+async function removePrivateAssetStorageObject(bandId: string, storagePath: string) {
+  const supabase = await createClient()
+  await removeBandStorageObject(supabase, {
+    action: 'press_kit.remove',
+    bandId,
+    bucket: PRESS_KIT_BUCKET,
+    kind: 'press-asset',
+    path: storagePath,
+  })
 }
 
 async function loadPrivateAssetRow(
@@ -168,7 +206,12 @@ async function loadPrivateAssetRow(
   return (data as PrivateAssetRow | null) || null
 }
 
-async function createPreviewUrl(storagePath: string) {
+async function createPreviewUrl(bandId: string, storagePath: string) {
+  if (!isBandStorageLocation(PRESS_KIT_BUCKET, storagePath, bandId, 'press-asset')) {
+    logServerWarning('storage.path_rejected', {action: 'press_kit.preview', bandId})
+    return null
+  }
+
   try {
     const admin = requirePressKitAdminClient()
     const {data, error} = await admin.storage
@@ -220,9 +263,59 @@ export async function listBandPrivateAssets(userId: string, bandId: string) {
   }
 
   const rows = ((data as PrivateAssetRow[]) || [])
-  const previews = await Promise.all(rows.map((row) => createPreviewUrl(row.storage_path)))
+  const previews = await Promise.all(rows.map((row) => createPreviewUrl(bandId, row.storage_path)))
 
   return rows.map((row, index) => toPrivateAsset(row, previews[index]))
+}
+
+function toNullableText(value: string | undefined) {
+  return normalizeOptionalValue(value) || null
+}
+
+function toInternalKit(row: PressKitRow | null): BandInternalKit {
+  if (!row) {
+    return {keyLinks: []}
+  }
+
+  return {
+    shortPitch: row.short_pitch || undefined,
+    bioShort: row.bio_short || undefined,
+    bioLong: row.bio_long || undefined,
+    shareNotes: row.share_notes || undefined,
+    contactName: row.contact_name || undefined,
+    contactEmail: row.contact_email || undefined,
+    contactPhone: row.contact_phone || undefined,
+    bookingNotes: row.booking_notes || undefined,
+    keyLinks: Array.isArray(row.key_links) ? row.key_links : [],
+  }
+}
+
+/**
+ * SEC-4: el press kit privado vive en Supabase (`band_press_kits`, con RLS por banda).
+ * Nunca se lee ni se escribe en Sanity, cuyo dataset es publico.
+ */
+export async function loadBandInternalKit(bandId: string): Promise<BandInternalKit> {
+  const supabase = await createClient()
+  const {data, error} = await supabase
+    .from(PRESS_KIT_TABLE)
+    .select(PRESS_KIT_SELECT_FIELDS)
+    .eq('band_id', bandId)
+    .maybeSingle()
+
+  if (error) {
+    if (isMissingTableError(error)) {
+      throw new BandServiceError(getMissingPressKitInfrastructureMessage(), 503)
+    }
+
+    if (isPermissionDeniedError(error)) {
+      throw new BandServiceError('You do not have permission to access the press kit.', 403)
+    }
+
+    logServerError('bands.press_kit.load_failed', error, {bandId})
+    throw new BandServiceError('Press kit could not be loaded.', 500)
+  }
+
+  return toInternalKit((data as PressKitRow | null) || null)
 }
 
 export async function getBandPressKitPayload(
@@ -234,7 +327,10 @@ export async function getBandPressKitPayload(
     return null
   }
 
-  const assets = await listBandPrivateAssets(userId, bandId)
+  const [internalKit, assets] = await Promise.all([
+    loadBandInternalKit(bandId),
+    listBandPrivateAssets(userId, bandId),
+  ])
 
   return {
     role: payload.role,
@@ -248,7 +344,7 @@ export async function getBandPressKitPayload(
     canManage: payload.canManage,
     publicBandHref: payload.publicBandHref,
     initialServerSavedAt: payload.initialServerSavedAt,
-    internalKit: payload.initialValues.internalKit,
+    internalKit,
     assets,
   }
 }
@@ -259,13 +355,42 @@ export async function updateBandPressKit(
   rawBody: unknown,
   requestContext: RequestContext
 ) {
-  const payload = await getBandEditorPayload(userId, bandId)
-  if (!payload) {
+  const supabase = await createClient()
+  const {data: membership, error: membershipError} = await supabase
+    .from('band_memberships')
+    .select('role')
+    .eq('band_id', bandId)
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  if (membershipError) {
+    throw new BandServiceError('Press kit permissions could not be verified.', 500)
+  }
+
+  if (!membership) {
     throw new BandServiceError('Band not found.', 404)
   }
 
-  if (!payload.canEdit) {
+  if (!canEditBand(membership.role)) {
     throw new BandServiceError('You do not have permission to access the press kit.', 403)
+  }
+
+  const rateLimitResult = await consumeRateLimit(RATE_LIMIT_POLICIES.bandWrite, [userId, bandId, 'press-kit'])
+  if (!rateLimitResult.allowed) {
+    logServerWarning('rate_limit.blocked', {
+      action: 'bands.press_kit.update',
+      bandId,
+      bucket: RATE_LIMIT_POLICIES.bandWrite.bucket,
+      keyHash: rateLimitResult.keyHash,
+      requestId: requestContext.requestId,
+      retryAfterSeconds: rateLimitResult.retryAfterSeconds,
+      userId,
+    })
+
+    throw new BandServiceError('Too many press kit updates right now. Try again in a few minutes.', 429, {
+      retryAfterSeconds: rateLimitResult.retryAfterSeconds,
+      headers: getRateLimitHeaders(rateLimitResult),
+    })
   }
 
   const parsed = bandPressKitUpdateSchema.safeParse(rawBody)
@@ -278,23 +403,67 @@ export async function updateBandPressKit(
     })
   }
 
-  const merged = {
-    ...payload.initialValues,
-    internalKit: {
-      ...payload.initialValues.internalKit,
-      shortPitch: normalizeOptionalValue(parsed.data.shortPitch),
-      bioShort: normalizeOptionalValue(parsed.data.bioShort),
-      bioLong: normalizeOptionalValue(parsed.data.bioLong),
-      shareNotes: normalizeOptionalValue(parsed.data.shareNotes),
-      contactName: normalizeOptionalValue(parsed.data.contactName),
-      contactEmail: normalizeOptionalValue(parsed.data.contactEmail),
-      contactPhone: normalizeOptionalValue(parsed.data.contactPhone),
-      bookingNotes: normalizeOptionalValue(parsed.data.bookingNotes),
-      keyLinks: parsed.data.keyLinks,
-    },
+  const row = {
+    band_id: bandId,
+    short_pitch: toNullableText(parsed.data.shortPitch),
+    bio_short: toNullableText(parsed.data.bioShort),
+    bio_long: toNullableText(parsed.data.bioLong),
+    share_notes: toNullableText(parsed.data.shareNotes),
+    contact_name: toNullableText(parsed.data.contactName),
+    contact_email: toNullableText(parsed.data.contactEmail),
+    contact_phone: toNullableText(parsed.data.contactPhone),
+    booking_notes: toNullableText(parsed.data.bookingNotes),
+    key_links: parsed.data.keyLinks,
+    updated_by: userId,
   }
 
-  return updateBand(userId, bandId, merged, requestContext)
+  // Cliente con la sesion del usuario: la RLS de band_press_kits vuelve a exigir
+  // owner/admin/editor de esta banda, aunque falle el chequeo de arriba.
+  const {data, error} = await supabase
+    .from(PRESS_KIT_TABLE)
+    .upsert(row, {onConflict: 'band_id'})
+    .select('band_id, updated_at')
+    .single()
+
+  if (error || !data) {
+    if (isMissingTableError(error)) {
+      throw new BandServiceError(getMissingPressKitInfrastructureMessage(), 503)
+    }
+
+    if (isPermissionDeniedError(error)) {
+      throw new BandServiceError('You do not have permission to access the press kit.', 403)
+    }
+
+    logServerError('bands.press_kit.update_failed', error, {bandId, requestId: requestContext.requestId, userId})
+    throw new BandServiceError('Press kit could not be saved.', 500)
+  }
+
+  revalidatePath(`/dashboard/bands/${bandId}/press-kit`)
+
+  await writeAuditLog({
+    action: 'band.press_kit_updated',
+    actorUserId: userId,
+    bandId,
+    ip: requestContext.ip,
+    metadata: {
+      requestId: requestContext.requestId,
+      // Solo nombres de campos con contenido: nunca valores privados en el log.
+      filledFields: Object.entries(row)
+        .filter(([key, value]) => !['band_id', 'updated_by'].includes(key) && (Array.isArray(value) ? value.length > 0 : Boolean(value)))
+        .map(([key]) => key),
+    },
+    targetId: bandId,
+    targetType: 'band',
+    userAgent: requestContext.userAgent,
+  })
+
+  return {
+    ok: true as const,
+    pressKit: {
+      bandId,
+      savedAt: (data as {updated_at: string}).updated_at,
+    },
+  }
 }
 
 export async function createBandPrivateAssetUpload(
@@ -410,7 +579,17 @@ export async function completeBandPrivateAssetUpload(
     })
   }
 
-  if (!parsed.data.upload.storagePath.startsWith(`${bandId}/${parsed.data.upload.assetId}/`)) {
+  // Comparacion exacta con la ruta que el servidor habria generado para esta banda y este activo.
+  // Un startsWith no basta: permitia `..` y rutas de otras bandas (SEC-1).
+  const expectedStoragePath = buildPrivateAssetStoragePath(
+    bandId,
+    parsed.data.upload.assetId,
+    parsed.data.upload.originalFileName
+  )
+  if (
+    parsed.data.upload.storagePath !== expectedStoragePath ||
+    !isBandStoragePath(expectedStoragePath, bandId, 'press-asset')
+  ) {
     throw new BandServiceError('Invalid press kit storage path.', 400)
   }
 
@@ -452,7 +631,7 @@ export async function completeBandPrivateAssetUpload(
       .maybeSingle()
 
     if (existingRiderError) {
-      await removePrivateAssetStorageObject(parsed.data.upload.storagePath)
+      await removePrivateAssetStorageObject(bandId, parsed.data.upload.storagePath)
       throw new BandServiceError('The current technical rider could not be verified.', 500)
     }
 
@@ -485,7 +664,7 @@ export async function completeBandPrivateAssetUpload(
   }
 
   if (saveError || !savedAsset) {
-    await removePrivateAssetStorageObject(parsed.data.upload.storagePath)
+    await removePrivateAssetStorageObject(bandId, parsed.data.upload.storagePath)
     if (isMissingPressKitTableError(saveError)) {
       throw new BandServiceError(getMissingPressKitInfrastructureMessage(), 503)
     }
@@ -494,7 +673,7 @@ export async function completeBandPrivateAssetUpload(
   }
 
   if (previousRider && previousRider.storage_path !== parsed.data.upload.storagePath) {
-    await removePrivateAssetStorageObject(previousRider.storage_path)
+    await removePrivateAssetStorageObject(bandId, previousRider.storage_path)
   }
 
   revalidatePath(`/dashboard/bands/${bandId}/press-kit`)
@@ -516,7 +695,7 @@ export async function completeBandPrivateAssetUpload(
     userAgent: requestContext.userAgent,
   })
 
-  const previewUrl = await createPreviewUrl(parsed.data.upload.storagePath)
+  const previewUrl = await createPreviewUrl(bandId, parsed.data.upload.storagePath)
 
   return {
     ok: true,
@@ -560,7 +739,7 @@ export async function deleteBandPrivateAsset(
     throw new BandServiceError('Press kit asset not found.', 404)
   }
 
-  await removePrivateAssetStorageObject((deletedAsset as PrivateAssetRow).storage_path)
+  await removePrivateAssetStorageObject(bandId, (deletedAsset as PrivateAssetRow).storage_path)
   revalidatePath(`/dashboard/bands/${bandId}/press-kit`)
 
   await writeAuditLog({
@@ -611,6 +790,11 @@ export async function createBandPrivateAssetShareLink(
 
   const asset = await loadPrivateAssetRow(bandId, assetId)
   if (!asset) {
+    throw new BandServiceError('Press kit asset not found.', 404)
+  }
+
+  if (!isBandStorageLocation(asset.storage_bucket, asset.storage_path, bandId, 'press-asset')) {
+    logServerWarning('storage.path_rejected', {action: 'press_kit.share', bandId})
     throw new BandServiceError('Press kit asset not found.', 404)
   }
 

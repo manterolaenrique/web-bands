@@ -1,3 +1,4 @@
+import {removeBandStorageObject} from '@/lib/storage/band-storage-guard'
 import {revalidatePath} from 'next/cache'
 import {cache} from 'react'
 
@@ -14,7 +15,9 @@ import {trackUpdateSchema, trackUploadCompleteSchema, trackUploadSchema, trackUp
 import {ZodError} from 'zod'
 
 import {writeAuditLog} from '@/lib/server/audit'
+import {logServerWarning} from '@/lib/server/log'
 import {consumeRateLimit, getRateLimitHeaders, RATE_LIMIT_POLICIES} from '@/lib/server/rate-limit'
+import {assertBandStoragePath, isBandStorageLocation} from '@/lib/storage/band-storage-paths'
 import {createClient} from '@/lib/supabase/server'
 import {BandServiceError} from '@/server/bands/service-error'
 
@@ -140,13 +143,15 @@ function assertAudioUploadDescriptor<T extends {fileSizeBytes: number; mimeType:
   return descriptor
 }
 
-async function removeTrackStorageObject(storageBucket: string, storagePath: string) {
-  try {
-    const admin = requireDemosAdminClient()
-    await admin.storage.from(storageBucket).remove([storagePath])
-  } catch {
-    // Best-effort cleanup.
-  }
+// SEC-1: el borrado pasa siempre por el guard compartido (forma canónica + pertenencia a la banda).
+async function removeTrackStorageObject(bandId: string, storageBucket: string, storagePath: string) {
+  await removeBandStorageObject(requireDemosAdminClient(), {
+    action: 'demos.remove',
+    bandId,
+    bucket: storageBucket,
+    kind: 'demo',
+    path: storagePath,
+  })
 }
 
 async function removeTrackRecord(bandId: string, trackId: string) {
@@ -204,9 +209,11 @@ async function linkTrackToPlaylist(
   }
 }
 
-async function verifyUploadedTrack(storagePath: string) {
+async function verifyUploadedTrack(bandId: string, storagePath: string) {
   const admin = requireDemosAdminClient()
-  const {data, error} = await admin.storage.from('band-demos').info(storagePath)
+  const {data, error} = await admin.storage
+    .from('band-demos')
+    .info(assertBandStoragePath(storagePath, bandId, 'demo'))
 
   if (error || !data) {
     throw new BandServiceError('The uploaded audio could not be verified.', 400)
@@ -245,7 +252,7 @@ async function persistUploadedTrack(
   let selectedPlaylistId: string | null = null
 
   if (options?.verifyStorage) {
-    await verifyUploadedTrack(upload.storagePath)
+    await verifyUploadedTrack(bandId, upload.storagePath)
   }
 
   if (input.playlistId) {
@@ -295,7 +302,7 @@ async function persistUploadedTrack(
     .single()
 
   if (insertError || !insertedTrack) {
-    await removeTrackStorageObject('band-demos', upload.storagePath)
+    await removeTrackStorageObject(bandId, 'band-demos', upload.storagePath)
     throw new BandServiceError('Track metadata could not be saved.', 500)
   }
 
@@ -308,7 +315,7 @@ async function persistUploadedTrack(
   } catch (error) {
     await Promise.all([
       removeTrackRecord(bandId, upload.trackId),
-      removeTrackStorageObject('band-demos', upload.storagePath),
+      removeTrackStorageObject(bandId, 'band-demos', upload.storagePath),
     ])
     throw error
   }
@@ -473,6 +480,13 @@ export async function completeBandTrackUpload(
 
   assertAudioUploadDescriptor(parsed.upload)
 
+  // La ruta la recalcula el servidor a partir de la banda de la sesion/URL, el trackId y el nombre.
+  // Si el cliente envia otra ruta, se rechaza sin revelar detalles (SEC-1).
+  const storagePath = buildTrackStoragePath(bandId, parsed.upload.trackId, parsed.upload.originalFileName)
+  if (parsed.upload.storagePath !== undefined && parsed.upload.storagePath !== storagePath) {
+    throw new BandServiceError('Invalid audio storage path.', 400)
+  }
+
   return persistUploadedTrack(
     userId,
     bandId,
@@ -488,7 +502,7 @@ export async function completeBandTrackUpload(
     },
     {
       trackId: parsed.upload.trackId,
-      storagePath: parsed.upload.storagePath,
+      storagePath,
       originalFileName: parsed.upload.originalFileName,
       mimeType: parsed.upload.mimeType,
       fileSizeBytes: parsed.upload.fileSizeBytes,
@@ -665,7 +679,7 @@ export async function deleteBandTrack(
     throw new BandServiceError('Track not found.', 404)
   }
 
-  await removeTrackStorageObject(deletedTrack.storage_bucket, deletedTrack.storage_path)
+  await removeTrackStorageObject(bandId, deletedTrack.storage_bucket, deletedTrack.storage_path)
 
   revalidateDemosHome(bandId)
   revalidatePlaylistIndex(bandId)
@@ -715,6 +729,12 @@ export async function getBandTrackAccess(
   }
 
   const typedTrack = trackRow as TrackRow
+  // La fila debe apuntar a un objeto de ESTA banda; si no, se responde como si no existiera (SEC-1).
+  if (!isBandStorageLocation(typedTrack.storage_bucket, typedTrack.storage_path, bandId, 'demo')) {
+    logServerWarning('storage.path_rejected', {action: 'demos.access', bandId})
+    throw new BandServiceError('Track not found.', 404)
+  }
+
   if (input.mode === 'download' && access.role === 'viewer' && !typedTrack.is_downloadable) {
     throw new BandServiceError('This demo is not downloadable for your role.', 403)
   }

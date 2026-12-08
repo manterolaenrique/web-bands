@@ -239,22 +239,7 @@ const editorBandFields = `{
       link
     }
   },
-  internalKit{
-    shortPitch,
-    bioShort,
-    bioLong,
-    shareNotes,
-    contactName,
-    contactEmail,
-    contactPhone,
-    bookingNotes,
-    keyLinks[]{
-      _key,
-      label,
-      url,
-      kind
-    }
-  },
+
   seo{
     titulo_seo,
     descripcion_seo,

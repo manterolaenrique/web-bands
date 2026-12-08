@@ -1,4 +1,4 @@
-import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {randomUUID} from 'node:crypto'
@@ -6,31 +6,12 @@ import {randomUUID} from 'node:crypto'
 import {createClient as createSanityClient} from '@sanity/client'
 import {createClient as createSupabaseClient} from '@supabase/supabase-js'
 
+import {isSanityWriteEnabled, prepareE2EEnvironment} from './lib/e2e-env-guard.mjs'
+
 const appRoot = dirname(dirname(fileURLToPath(import.meta.url)))
-const envPath = join(appRoot, '.env.local')
 const generatedDir = join(appRoot, 'e2e', '.generated')
 const generatedFixturePath = join(generatedDir, 'fixture.json')
 const generatedStatusPath = join(generatedDir, 'status.json')
-
-function loadEnvFile(pathname) {
-  const raw = readFileSync(pathname, 'utf8')
-
-  for (const line of raw.split(/\r?\n/)) {
-    const match = line.match(/^([A-Za-z0-9_]+)=(.*)$/)
-    if (!match) continue
-
-    let value = match[2].trim()
-
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1)
-    }
-
-    process.env[match[1]] ??= value
-  }
-}
 
 function requiredEnv(name) {
   const value = process.env[name]
@@ -42,7 +23,8 @@ function requiredEnv(name) {
   return value
 }
 
-loadEnvFile(envPath)
+// QA-1: nunca .env.local (producción). Solo el archivo de pruebas verificado por el guard.
+prepareE2EEnvironment()
 
 const fixture = {
   email: process.env.E2E_TEST_EMAIL || 'codex-e2e@webbands.dev',
@@ -383,7 +365,7 @@ try {
   } else {
     if (!supabase) {
       throw new Error(
-        'To run authenticated E2E tests, either add SUPABASE_SERVICE_ROLE_KEY or configure E2E_TEST_EMAIL, E2E_TEST_PASSWORD, E2E_TEST_BAND_ID and E2E_TEST_BAND_SLUG in .env.local.'
+        'To run authenticated E2E tests, either add SUPABASE_SERVICE_ROLE_KEY or configure E2E_TEST_EMAIL, E2E_TEST_PASSWORD, E2E_TEST_BAND_ID and E2E_TEST_BAND_SLUG in .env.e2e.local.'
       )
     }
 
@@ -411,7 +393,13 @@ try {
       inviteeUserId: inviteeUser.id,
       inviteeEmail: fixture.invitee.email,
     })
-    await ensureSanityDocument({bandId, documentId, userId: user.id})
+    // Sanity: en local es solo lectura (sin token de escritura). El documento de la banda de prueba
+    // solo se crea si E2E_SANITY_WRITE=true (dataset de pruebas). Los specs que necesitan escribir contenido
+    // leen `sanityWritable` y se saltan explícitamente.
+    const sanityWritable = isSanityWriteEnabled(process.env)
+    if (sanityWritable) {
+      await ensureSanityDocument({bandId, documentId, userId: user.id})
+    }
 
     resolvedFixture = {
       email: fixture.email,
@@ -426,6 +414,7 @@ try {
         slug: fixture.band.slug,
         documentId,
       },
+      sanityWritable,
     }
   }
 

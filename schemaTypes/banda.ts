@@ -880,9 +880,15 @@ export default {
     },
     {
       name: 'internalKit',
-      title: 'Kit Interno',
+      title: 'Kit Interno (obsoleto)',
       type: 'object',
-      description: 'Material privado de la banda para el dashboard. No se publica en la web.',
+      // SEC-4: este dataset es publico. El kit interno se migro a Supabase
+      // (tabla band_press_kits). Se conserva el campo solo para que Studio no
+      // marque como desconocidos los datos heredados hasta que se eliminen.
+      description: 'Obsoleto: el kit interno ahora se guarda de forma privada en el dashboard. No cargar datos aca.',
+      deprecated: {reason: 'Migrado a Supabase (band_press_kits) por privacidad.'},
+      readOnly: true,
+      hidden: true,
       fields: [
         {
           name: 'shortPitch',

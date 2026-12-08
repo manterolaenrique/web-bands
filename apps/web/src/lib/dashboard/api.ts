@@ -32,6 +32,8 @@ export type UpdateBandApiResponse = {
   }
   message?: string
   errors?: DashboardValidationIssue[]
+  // SEC-2a: la identidad se guardó en Supabase pero la publicación en Sanity quedó pendiente.
+  pendingPublication?: boolean
 }
 
 export type UploadBandAssetApiResponse = {

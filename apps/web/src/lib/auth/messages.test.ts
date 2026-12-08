@@ -20,6 +20,10 @@ describe('auth message helpers', () => {
       tone: 'warning',
       message: 'Demasiados intentos por ahora. Espera unos minutos antes de volver a intentar.',
     })
+    expect(resolveAuthMessage('login-unavailable')).toEqual({
+      tone: 'error',
+      message: 'No podemos procesar el acceso en este momento. Intenta de nuevo en unos minutos.',
+    })
     expect(resolveAuthMessage('google-auth-cancelled')).toEqual({
       tone: 'warning',
       message: 'Cancelaste el acceso con Google antes de completar el inicio de sesion.',
@@ -30,10 +34,8 @@ describe('auth message helpers', () => {
     })
   })
 
-  it('falls back to a raw error message when the code is unknown', () => {
-    expect(resolveAuthMessage('Unexpected auth failure')).toEqual({
-      tone: 'error',
-      message: 'Unexpected auth failure',
-    })
+  it('never reflects an unknown code or raw provider text (R5-b)', () => {
+    expect(resolveAuthMessage('<script>alert(1)</script>')).toEqual(resolveAuthMessage('auth-unexpected-error'))
+    expect(toAuthMessageCode('Database password leaked: xyz')).toBe('auth-unexpected-error')
   })
 })

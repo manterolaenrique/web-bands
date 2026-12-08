@@ -11,11 +11,12 @@ export function isLegacyBandDocumentId(documentId: string | null | undefined) {
   return Boolean(documentId?.startsWith('banda.'))
 }
 
+/**
+ * SEC-3c: el documento de Sanity de una banda SIEMPRE se deriva de su id. Nunca se usa la columna
+ * `sanity_document_id` como destino de escritura: un editor podía cambiarla por PostgREST y hacer
+ * que el servidor escribiera, con el token, sobre el documento de otra banda.
+ */
 export function resolveBandDocumentId(band: BandDocumentReference) {
-  if (band.sanity_document_id && !isLegacyBandDocumentId(band.sanity_document_id)) {
-    return band.sanity_document_id
-  }
-
   return getBandDocumentId(band.id)
 }
 

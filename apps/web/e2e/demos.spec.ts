@@ -307,7 +307,7 @@ test.describe('demos module', () => {
       await playlistCard.getByRole('link', {name: 'Abrir'}).click()
       await expect(page).toHaveURL(new RegExp(`/dashboard/bands/${fixture.band.id}/demos/playlists/${createdPlaylistId}$`))
       await expect(page.locator('.demos-featured-card').getByRole('heading', {name: playlistTitle, exact: true})).toBeVisible()
-      await expect(page.getByText(trackTitle)).toBeVisible()
+      await expect(page.locator('.demos-playlist-track-row').filter({hasText: trackTitle}).first()).toBeVisible()
       await expect(page.locator('.demos-featured-card__cover img')).toBeVisible()
 
       await page.locator('.demos-playlist-track-row').first().locator('.demos-playlist-track-row__play').click()

@@ -52,7 +52,7 @@ describe('rate limit helper', () => {
     expect(result.keyHash).toMatch(/^[a-f0-9]{64}$/)
   })
 
-  it('fails open and logs when the rpc call fails', async () => {
+  it('fails closed for login when the rpc call fails, and logs without values', async () => {
     mockCreateAdminClient.mockReturnValue({
       rpc: vi.fn().mockResolvedValue({
         data: null,
@@ -62,13 +62,55 @@ describe('rate limit helper', () => {
 
     const result = await consumeRateLimit(RATE_LIMIT_POLICIES.login, ['127.0.0.1', 'demo@example.com'])
 
-    expect(result.allowed).toBe(true)
+    expect(result).toMatchObject({allowed: false, status: 'unavailable'})
+    expect(result.retryAfterSeconds).toBeGreaterThan(0)
     expect(mockLogServerError).toHaveBeenCalledWith(
       'rate_limit.consume_failed',
       expect.any(Error),
-      expect.objectContaining({
-        bucket: 'auth.login',
-      })
+      expect.objectContaining({bucket: 'auth.login'})
     )
+    expect(JSON.stringify(mockLogServerError.mock.calls)).not.toContain('demo@example.com')
+  })
+
+  it('fails open for non-authentication policies when the rpc call fails', async () => {
+    mockCreateAdminClient.mockReturnValue({
+      rpc: vi.fn().mockResolvedValue({data: null, error: new Error('rpc failed')}),
+    })
+
+    const result = await consumeRateLimit(RATE_LIMIT_POLICIES.bandWrite, ['user-1', 'band-1'])
+
+    expect(result).toMatchObject({allowed: true, status: 'unavailable'})
+  })
+
+  it('reports limited (429) separately from unavailable (503)', async () => {
+    mockCreateAdminClient.mockReturnValue({
+      rpc: vi.fn().mockResolvedValue({
+        data: [{allowed: false, remaining: 0, reset_at: null, retry_after_seconds: 120}],
+        error: null,
+      }),
+    })
+
+    const result = await consumeRateLimit(RATE_LIMIT_POLICIES.login, ['127.0.0.1', 'demo@example.com'])
+
+    expect(result).toMatchObject({allowed: false, status: 'limited', retryAfterSeconds: 120})
+  })
+
+  it('treats a missing service key as unavailable, fail-closed for login', async () => {
+    mockIsSupabaseAdminConfigured.mockReturnValue(false)
+
+    const result = await consumeRateLimit(RATE_LIMIT_POLICIES.login, ['127.0.0.1', 'demo@example.com'])
+
+    expect(result).toMatchObject({allowed: false, status: 'unavailable'})
+    expect(mockCreateAdminClient).not.toHaveBeenCalled()
+  })
+
+  it('treats an empty rpc result as unavailable for fail-closed policies', async () => {
+    mockCreateAdminClient.mockReturnValue({
+      rpc: vi.fn().mockResolvedValue({data: [], error: null}),
+    })
+
+    const result = await consumeRateLimit(RATE_LIMIT_POLICIES.teamActions, ['user-1', 'band-1'])
+
+    expect(result).toMatchObject({allowed: false, status: 'unavailable'})
   })
 })

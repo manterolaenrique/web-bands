@@ -19,6 +19,7 @@ import {getBandByBandId, getBandByDocumentId} from '@/lib/sanity/queries'
 import {createAdminClient} from '@/lib/supabase/admin'
 import {createClient} from '@/lib/supabase/server'
 import {isBandPublic} from '@/lib/bands/publication'
+import {reconcileBandIdentity} from './reconcile-band-sync'
 
 function resolveMemberKey(key: string | undefined, index: number) {
   return key || `member-${index}`
@@ -42,10 +43,6 @@ function resolveShowKey(key: string | undefined, index: number) {
 
 function resolveGalleryItemKey(key: string | undefined, index: number) {
   return key || `gallery-${index}`
-}
-
-function resolveInternalKitLinkKey(key: string | undefined, index: number) {
-  return key || `internal-link-${index}`
 }
 
 export function createInitialValues(bandRow: SupabaseBand, sanityBand: PublicBand | null): BandEditorValues {
@@ -167,22 +164,18 @@ export function createInitialValues(bandRow: SupabaseBand, sanityBand: PublicBan
     presentation: {
       sectionOrder: normalizeBandSectionOrder(sanityBand?.presentation?.sectionOrder),
     },
+    // SEC-4: el press kit privado ya no se lee de Sanity; vive en Supabase y lo carga
+    // el workspace de press kit (server/bands/press-kit.ts).
     internalKit: {
-      shortPitch: sanityBand?.internalKit?.shortPitch || '',
-      bioShort: sanityBand?.internalKit?.bioShort || '',
-      bioLong: sanityBand?.internalKit?.bioLong || '',
-      shareNotes: sanityBand?.internalKit?.shareNotes || '',
-      contactName: sanityBand?.internalKit?.contactName || '',
-      contactEmail: sanityBand?.internalKit?.contactEmail || '',
-      contactPhone: sanityBand?.internalKit?.contactPhone || '',
-      bookingNotes: sanityBand?.internalKit?.bookingNotes || '',
-      keyLinks:
-        sanityBand?.internalKit?.keyLinks?.map((link, index) => ({
-          _key: resolveInternalKitLinkKey(link._key, index),
-          label: link.label || '',
-          url: link.url || '',
-          kind: link.kind || 'other',
-        })) || [],
+      shortPitch: '',
+      bioShort: '',
+      bioLong: '',
+      shareNotes: '',
+      contactName: '',
+      contactEmail: '',
+      contactPhone: '',
+      bookingNotes: '',
+      keyLinks: [],
     },
     seo: {
       title: sanityBand?.seo?.titulo_seo || '',
@@ -233,7 +226,9 @@ export const getBandEditorPayload = cache(async function getBandEditorPayload(
 
   const {data: bandRow, error} = await supabase
     .from('bands')
-    .select('id, slug, name, sanity_document_id, status, created_by, created_at, updated_at')
+    .select(
+      'id, slug, name, sanity_document_id, status, created_by, created_at, updated_at, sanity_sync_version, sanity_sync_pending'
+    )
     .eq('id', bandId)
     .maybeSingle()
 
@@ -243,6 +238,11 @@ export const getBandEditorPayload = cache(async function getBandEditorPayload(
 
   const typedBandRow = bandRow as SupabaseBand
   const documentId = resolveBandDocumentId(typedBandRow)
+
+  // SEC-2a: si un guardado dejó la identidad pendiente de publicar, se reintenta antes de leer Sanity.
+  // Nunca lanza: si falla, la página carga igual y el editor muestra "Pendiente de publicar".
+  const sync = await reconcileBandIdentity(typedBandRow, documentId)
+
   const sanityBand =
     (await getBandByDocumentId(documentId).catch(() => null)) ||
     (await getBandByBandId(typedBandRow.id).catch(() => null))
@@ -330,5 +330,6 @@ export const getBandEditorPayload = cache(async function getBandEditorPayload(
     initialImages: createInitialImages(sanityBand),
     previewBandBase: sanityBand,
     initialServerSavedAt: sanityBand?.lastSyncedAt || typedBandRow.updated_at,
+    syncPending: sync.pending,
   }
 })

@@ -14,6 +14,11 @@ describe('Sanity band document IDs', () => {
 
   it('replaces legacy document IDs with the public-readable format', () => {
     expect(resolveBandDocumentId({id: '123', sanity_document_id: 'banda.123'})).toBe('banda-123')
-    expect(resolveBandDocumentId({id: '123', sanity_document_id: 'custom-id'})).toBe('custom-id')
+  })
+
+  it('never trusts the editable sanity_document_id column (SEC-3c)', () => {
+    expect(resolveBandDocumentId({id: '123', sanity_document_id: 'custom-id'})).toBe('banda-123')
+    expect(resolveBandDocumentId({id: '123', sanity_document_id: 'banda-otra-banda'})).toBe('banda-123')
+    expect(resolveBandDocumentId({id: '123', sanity_document_id: null})).toBe('banda-123')
   })
 })

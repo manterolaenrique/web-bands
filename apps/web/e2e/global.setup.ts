@@ -39,7 +39,28 @@ async function clearVercelProtectionState() {
   await rm(storageStatePath, {force: true})
 }
 
+// En TARGET=local el rate limit vive en la base de pruebas y acumula los logins de cada ejecución
+// (ventana de 300 s). Se vacía al inicio para que una suite completa no falle por "login-rate-limited".
+// Solo se ejecuta si el guard verificó que Supabase es local.
+async function resetLocalRateLimits() {
+  if (process.env.WEB_BANDS_E2E_TARGET !== 'local') return
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+  const secretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!supabaseUrl || !secretKey) return
+
+  const response = await fetch(`${supabaseUrl}/rest/v1/rate_limit_buckets?updated_at=gte.1970-01-01T00:00:00Z`, {
+    method: 'DELETE',
+    headers: {apikey: secretKey, Authorization: `Bearer ${secretKey}`, Prefer: 'return=minimal'},
+  })
+  if (!response.ok) {
+    throw new Error(`No se pudo limpiar rate_limit_buckets en Supabase local (${response.status}).`)
+  }
+}
+
 export default async function globalSetup(config: FullConfig) {
+  await resetLocalRateLimits()
+
   const baseURL = getConfiguredBaseURL(config)
   const protectionSeedUrl = getVercelProtectionSeedUrl(baseURL)
 

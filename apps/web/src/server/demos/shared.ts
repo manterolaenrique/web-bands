@@ -9,6 +9,12 @@ import {cache} from 'react'
 
 import {canEditBand, canManageBand, getMembershipRole} from '@/lib/auth/permissions'
 import {isSupabaseAdminConfigured} from '@/lib/env'
+import {
+  assertBandStoragePath,
+  isBandStorageLocation,
+  sanitizeStorageBase,
+  sanitizeStorageExtension,
+} from '@/lib/storage/band-storage-paths'
 import {createAdminClient} from '@/lib/supabase/admin'
 import {createClient} from '@/lib/supabase/server'
 import {BandServiceError} from '@/server/bands/service-error'
@@ -185,17 +191,22 @@ export function getFileExtension(fileName: string) {
   return parts.length > 1 ? parts.pop()?.toLowerCase() || '' : ''
 }
 
+// Ruta canonica de un demo: la construye solo el servidor. El cliente nunca fija la ruta.
 export function buildTrackStoragePath(bandId: string, trackId: string, originalFileName: string) {
-  const extension = getFileExtension(originalFileName) || 'bin'
-  const safeBase = slugifySegment(originalFileName.replace(/\.[^.]+$/, '')) || 'demo'
-  return `${bandId}/${trackId}/${safeBase}.${extension}`
+  const extension = sanitizeStorageExtension(getFileExtension(originalFileName), 'bin')
+  const safeBase = sanitizeStorageBase(slugifySegment(originalFileName.replace(/\.[^.]+$/, '')), 'demo')
+  return assertBandStoragePath(`${bandId}/${trackId}/${safeBase}.${extension}`, bandId, 'demo')
 }
 
 export function buildPlaylistCoverStoragePath(bandId: string, playlistId: string, originalFileName: string) {
-  const extension = getFileExtension(originalFileName) || 'bin'
-  const safeBase = slugifySegment(originalFileName.replace(/\.[^.]+$/, '')) || 'cover'
+  const extension = sanitizeStorageExtension(getFileExtension(originalFileName), 'bin')
+  const safeBase = sanitizeStorageBase(slugifySegment(originalFileName.replace(/\.[^.]+$/, '')), 'cover')
   const suffix = crypto.randomUUID().slice(0, 8)
-  return `${bandId}/playlists/${playlistId}/${safeBase}-${suffix}.${extension}`
+  return assertBandStoragePath(
+    `${bandId}/playlists/${playlistId}/${safeBase}-${suffix}.${extension}`,
+    bandId,
+    'playlist-cover'
+  )
 }
 
 export function buildTrackDownloadName(
@@ -225,7 +236,6 @@ export function toTrackSummary(row: TrackRow): BandAudioTrackSummary {
     description: row.description || undefined,
     relatedSongTitle: row.related_song_title || undefined,
     storageBucket: row.storage_bucket,
-    storagePath: row.storage_path,
     originalFileName: row.original_file_name,
     mimeType: row.mime_type,
     fileSizeBytes: row.file_size_bytes,
@@ -281,7 +291,13 @@ export function sortPlaylistsForDisplay<T extends {systemKey: BandAudioPlaylistS
 }
 
 export async function resolvePlaylistCoverUrlMap(playlists: PlaylistRowInput[]) {
-  const rowsWithCover = playlists.filter((playlist) => playlist.cover_storage_bucket && playlist.cover_storage_path)
+  // Solo se firman portadas cuya ruta tiene la forma canonica de SU banda (SEC-1).
+  const rowsWithCover = playlists.filter(
+    (playlist) =>
+      playlist.cover_storage_bucket &&
+      playlist.cover_storage_path &&
+      isBandStorageLocation(playlist.cover_storage_bucket, playlist.cover_storage_path, playlist.band_id, 'playlist-cover')
+  )
   if (rowsWithCover.length === 0) {
     return new Map<string, string>()
   }

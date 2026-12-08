@@ -6,6 +6,7 @@ const mockCreateClient = vi.fn()
 const mockCreateAdminClient = vi.fn()
 const mockGetBandSetlistPrintPayload = vi.fn()
 const mockRenderBandSetlistPdf = vi.fn()
+const mockLoadBandPressLogoStoragePath = vi.fn()
 
 vi.mock('@/lib/env', () => ({
   isSupabaseConfigured: mockIsSupabaseConfigured,
@@ -21,6 +22,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 
 vi.mock('@/server/bands/setlists', () => ({
   getBandSetlistPrintPayload: mockGetBandSetlistPrintPayload,
+  loadBandPressLogoStoragePath: mockLoadBandPressLogoStoragePath,
 }))
 
 vi.mock('@/server/bands/setlist-pdf', () => ({
@@ -55,7 +57,7 @@ function buildPayload(withLogo = false) {
       ? {
           id: 'logo-1',
           storageBucket: 'band-press-assets',
-          storagePath: 'band-1/logo.png',
+          storagePath: 'band-1/asset-1/logo.png',
           mimeType: 'image/png',
         }
       : null,
@@ -95,6 +97,10 @@ describe('GET /api/dashboard/bands/[bandId]/setlists/[setlistId]/pdf', () => {
     const download = vi.fn().mockResolvedValue({data: new Blob(['png-bytes']), error: null})
     mockCreateAdminClient.mockReturnValue({storage: {from: vi.fn().mockReturnValue({download})}})
     mockGetBandSetlistPrintPayload.mockResolvedValue(buildPayload(true))
+    mockLoadBandPressLogoStoragePath.mockResolvedValue({
+      storageBucket: 'band-press-assets',
+      storagePath: 'band-1/asset-1/logo.png',
+    })
 
     const response = await GET(
       new NextRequest('http://localhost/api/dashboard/bands/band-1/setlists/setlist-1/pdf'),
@@ -102,11 +108,29 @@ describe('GET /api/dashboard/bands/[bandId]/setlists/[setlistId]/pdf', () => {
     )
 
     expect(response.status).toBe(200)
-    expect(download).toHaveBeenCalledWith('band-1/logo.png')
+    expect(download).toHaveBeenCalledWith('band-1/asset-1/logo.png')
     expect(mockRenderBandSetlistPdf).toHaveBeenCalledWith(
       expect.any(Object),
       `data:image/png;base64,${Buffer.from('png-bytes').toString('base64')}`
     )
+  })
+
+  it('never downloads a logo whose stored path belongs to another band (SEC-1)', async () => {
+    const download = vi.fn().mockResolvedValue({data: new Blob(['png-bytes']), error: null})
+    mockCreateAdminClient.mockReturnValue({storage: {from: vi.fn().mockReturnValue({download})}})
+    mockGetBandSetlistPrintPayload.mockResolvedValue(buildPayload(true))
+    mockLoadBandPressLogoStoragePath.mockResolvedValue({
+      storageBucket: 'band-press-assets',
+      storagePath: 'band-2/asset-9/logo.png',
+    })
+
+    const response = await GET(
+      new NextRequest('https://example.test/api/dashboard/bands/band-1/setlists/setlist-1/pdf'),
+      {params: Promise.resolve({bandId: 'band-1', setlistId: 'setlist-1'})}
+    )
+
+    expect(response.status).toBe(500)
+    expect(download).not.toHaveBeenCalled()
   })
 
   it('normalizes accents and unsafe characters in the download name', () => {

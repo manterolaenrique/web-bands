@@ -452,20 +452,6 @@ function hasGalleryContent(input: BandUpdateInput['gallerySection']) {
   return Boolean(input.titulo || input.items.length > 0)
 }
 
-function hasInternalKitContent(input: BandUpdateInput['internalKit']) {
-  return Boolean(
-    input.shortPitch ||
-      input.bioShort ||
-      input.bioLong ||
-      input.shareNotes ||
-      input.contactName ||
-      input.contactEmail ||
-      input.contactPhone ||
-      input.bookingNotes ||
-      input.keyLinks.length > 0
-  )
-}
-
 export function toSanityBandPatch(input: BandUpdateInput, syncedAt = new Date().toISOString()) {
   return {
     nombre: input.name,
@@ -558,27 +544,6 @@ export function toSanityBandPatch(input: BandUpdateInput, syncedAt = new Date().
     presentation: {
       sectionOrder: normalizeBandSectionOrder(input.presentation.sectionOrder),
     },
-    internalKit: hasInternalKitContent(input.internalKit)
-      ? compactObject({
-          shortPitch: input.internalKit.shortPitch,
-          bioShort: input.internalKit.bioShort,
-          bioLong: input.internalKit.bioLong,
-          shareNotes: input.internalKit.shareNotes,
-          contactName: input.internalKit.contactName,
-          contactEmail: input.internalKit.contactEmail,
-          contactPhone: input.internalKit.contactPhone,
-          bookingNotes: input.internalKit.bookingNotes,
-          keyLinks: input.internalKit.keyLinks.map((link) =>
-            compactObject({
-              _key: link._key,
-              _type: 'object',
-              label: link.label,
-              url: link.url,
-              kind: link.kind,
-            })
-          ),
-        })
-      : undefined,
     seo: {
       titulo_seo: input.seo.title,
       descripcion_seo: input.seo.description,
@@ -642,15 +607,6 @@ export function toSanityBandSet(input: BandUpdateInput, syncedAt?: string) {
     'gallerySection.titulo': patch.gallerySection?.titulo,
     'gallerySection.items': patch.gallerySection?.items,
     'presentation.sectionOrder': patch.presentation?.sectionOrder,
-    'internalKit.shortPitch': patch.internalKit?.shortPitch,
-    'internalKit.bioShort': patch.internalKit?.bioShort,
-    'internalKit.bioLong': patch.internalKit?.bioLong,
-    'internalKit.shareNotes': patch.internalKit?.shareNotes,
-    'internalKit.contactName': patch.internalKit?.contactName,
-    'internalKit.contactEmail': patch.internalKit?.contactEmail,
-    'internalKit.contactPhone': patch.internalKit?.contactPhone,
-    'internalKit.bookingNotes': patch.internalKit?.bookingNotes,
-    'internalKit.keyLinks': patch.internalKit?.keyLinks,
     'seo.titulo_seo': patch.seo.titulo_seo,
     'seo.descripcion_seo': patch.seo.descripcion_seo,
     'seo.palabras_clave': patch.seo.palabras_clave,
@@ -693,14 +649,6 @@ export function toSanityBandUnset(input: BandUpdateInput) {
     'showsSection.titulo': input.showsSection.titulo,
     'showsSection.descripcion': input.showsSection.descripcion,
     'gallerySection.titulo': input.gallerySection.titulo,
-    'internalKit.shortPitch': input.internalKit.shortPitch,
-    'internalKit.bioShort': input.internalKit.bioShort,
-    'internalKit.bioLong': input.internalKit.bioLong,
-    'internalKit.shareNotes': input.internalKit.shareNotes,
-    'internalKit.contactName': input.internalKit.contactName,
-    'internalKit.contactEmail': input.internalKit.contactEmail,
-    'internalKit.contactPhone': input.internalKit.contactPhone,
-    'internalKit.bookingNotes': input.internalKit.bookingNotes,
     'seo.titulo_seo': input.seo.title,
     'seo.descripcion_seo': input.seo.description,
     'seo.palabras_clave': input.seo.keywords?.length ? input.seo.keywords : undefined,
@@ -730,9 +678,9 @@ export function toSanityBandUnset(input: BandUpdateInput) {
     unsetPaths.push('gallerySection')
   }
 
-  if (!hasInternalKitContent(input.internalKit)) {
-    unsetPaths.push('internalKit')
-  }
+  // SEC-4: internalKit vive en Supabase (band_press_kits). Cada guardado borra
+  // del dataset publico cualquier copia heredada de versiones anteriores.
+  unsetPaths.push('internalKit')
 
   return Array.from(new Set(unsetPaths))
 }

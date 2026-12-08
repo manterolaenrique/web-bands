@@ -2,17 +2,23 @@ import {notFound} from 'next/navigation'
 
 import {BandWorkspaceHeader} from '@/components/dashboard/BandWorkspaceHeader'
 import {BandTeamPanel} from '@/components/dashboard/BandTeamPanel'
+import {DashboardFlashToast} from '@/components/dashboard/DashboardFlashToast'
 import {requireUser} from '@/lib/auth/session'
+import {getDashboardFlash} from '@/lib/dashboard/messages'
 import {getBandEditorPayload} from '@/server/bands/editor-payload'
 
 type PageProps = {
   params: Promise<{
     bandId: string
   }>
+  searchParams: Promise<{
+    message?: string
+  }>
 }
 
-export default async function BandTeamPage({params}: PageProps) {
+export default async function BandTeamPage({params, searchParams}: PageProps) {
   const {bandId} = await params
+  const {message} = await searchParams
   const user = await requireUser()
   const payload = await getBandEditorPayload(user.id, bandId)
 
@@ -22,6 +28,7 @@ export default async function BandTeamPage({params}: PageProps) {
 
   return (
     <>
+      <DashboardFlashToast flash={getDashboardFlash(message)} />
       <BandWorkspaceHeader
         bandId={payload.band.id}
         bandName={payload.band.name}

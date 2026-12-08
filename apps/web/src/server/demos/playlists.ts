@@ -1,3 +1,4 @@
+import {removeBandStorageObject} from '@/lib/storage/band-storage-guard'
 import {revalidatePath} from 'next/cache'
 import {cache} from 'react'
 
@@ -118,17 +119,19 @@ async function uploadPlaylistCover(bandId: string, playlistId: string, file: Fil
   }
 }
 
-async function removePlaylistCoverStorageObject(storageBucket: string | null, storagePath: string | null) {
-  if (!storageBucket || !storagePath) {
-    return
-  }
-
-  try {
-    const admin = requireDemosAdminClient()
-    await admin.storage.from(storageBucket).remove([storagePath])
-  } catch {
-    // Best-effort cleanup.
-  }
+// SEC-1 / playlists: las portadas se borran con el mismo guard que demos y press kit.
+async function removePlaylistCoverStorageObject(
+  bandId: string,
+  storageBucket: string | null,
+  storagePath: string | null
+) {
+  await removeBandStorageObject(requireDemosAdminClient(), {
+    action: 'demos.playlist_cover_remove',
+    bandId,
+    bucket: storageBucket,
+    kind: 'playlist-cover',
+    path: storagePath,
+  })
 }
 
 function getValidationIssues(error: ZodError) {
@@ -375,13 +378,13 @@ export async function createBandPlaylist(
   })
 
   if (error) {
-    await removePlaylistCoverStorageObject(uploadedCover?.bucket || null, uploadedCover?.path || null)
+    await removePlaylistCoverStorageObject(bandId, uploadedCover?.bucket || null, uploadedCover?.path || null)
     throw new BandServiceError('Playlist could not be created.', 500)
   }
 
   const playlistRow = await loadBandPlaylistRowById(supabase, bandId, playlistId)
   if (!playlistRow) {
-    await removePlaylistCoverStorageObject(uploadedCover?.bucket || null, uploadedCover?.path || null)
+    await removePlaylistCoverStorageObject(bandId, uploadedCover?.bucket || null, uploadedCover?.path || null)
     throw new BandServiceError('Playlist could not be created.', 500)
   }
 
@@ -490,13 +493,13 @@ export async function updateBandPlaylist(
     .eq('id', playlistId)
 
   if (error) {
-    await removePlaylistCoverStorageObject(uploadedCover?.bucket || null, uploadedCover?.path || null)
+    await removePlaylistCoverStorageObject(bandId, uploadedCover?.bucket || null, uploadedCover?.path || null)
     throw new BandServiceError('Playlist could not be updated.', 500)
   }
 
   const playlistRow = await loadBandPlaylistRowById(supabase, bandId, playlistId)
   if (!playlistRow) {
-    await removePlaylistCoverStorageObject(uploadedCover?.bucket || null, uploadedCover?.path || null)
+    await removePlaylistCoverStorageObject(bandId, uploadedCover?.bucket || null, uploadedCover?.path || null)
     throw new BandServiceError('Playlist not found.', 404)
   }
 
@@ -508,6 +511,7 @@ export async function updateBandPlaylist(
 
   if (coverWasReplaced || removeCurrentCover) {
     await removePlaylistCoverStorageObject(
+      bandId,
       existingPlaylist.cover_storage_bucket,
       existingPlaylist.cover_storage_path
     )
@@ -570,7 +574,7 @@ export async function deleteBandPlaylist(
     throw new BandServiceError('Playlist could not be deleted.', 500)
   }
 
-  await removePlaylistCoverStorageObject(existingPlaylist.cover_storage_bucket, existingPlaylist.cover_storage_path)
+  await removePlaylistCoverStorageObject(bandId, existingPlaylist.cover_storage_bucket, existingPlaylist.cover_storage_path)
 
   revalidateDemosHome(bandId)
   revalidatePlaylistIndex(bandId)
@@ -762,15 +766,22 @@ export async function reorderPlaylistTracks(
     throw new BandServiceError('Playlist order payload does not match current tracks.', 400)
   }
 
-  await Promise.all(
+  // R-7: un UPDATE sin error pero con 0 filas (p. ej. RLS) antes se ignoraba y el orden no se guardaba.
+  const updates = await Promise.all(
     parsed.orderedTrackIds.map((trackId, index) =>
       supabase
         .from('band_audio_playlist_tracks')
         .update({sort_order: index + 1})
         .eq('playlist_id', playlistId)
         .eq('track_id', trackId)
+        .select('track_id')
     )
   )
+
+  const failed = updates.some((result) => result.error || (result.data?.length ?? 0) !== 1)
+  if (failed) {
+    throw new BandServiceError('Playlist order could not be saved.', 500)
+  }
 
   revalidatePlaylistDetail(bandId, playlistId)
 

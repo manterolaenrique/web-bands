@@ -25,4 +25,6 @@ export type BandEditorPayload = {
   initialImages: BandEditorImages
   previewBandBase: PublicBand | null
   initialServerSavedAt: string | null
+  // SEC-2a: true si la identidad está guardada en Supabase pero aún no publicada en Sanity.
+  syncPending: boolean
 }

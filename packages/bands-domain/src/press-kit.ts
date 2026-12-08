@@ -19,7 +19,6 @@ export type BandPrivateAsset = {
   kind: BandPrivateAssetKind
   label: string
   storageBucket: string
-  storagePath: string
   originalFileName: string
   mimeType: string
   fileSizeBytes: number
@@ -56,7 +55,7 @@ export const bandPressKitUpdateSchema = z.object({
   bioLong: z.string().trim().max(6000).optional().or(z.literal('')),
   shareNotes: z.string().trim().max(3000).optional().or(z.literal('')),
   contactName: z.string().trim().max(2000).optional().or(z.literal('')),
-  contactEmail: z.string().trim().email().optional().or(z.literal('')),
+  contactEmail: z.string().trim().max(320).email().optional().or(z.literal('')),
   contactPhone: z.string().trim().max(2000).optional().or(z.literal('')),
   bookingNotes: z.string().trim().max(2000).optional().or(z.literal('')),
   keyLinks: z
@@ -68,6 +67,7 @@ export const bandPressKitUpdateSchema = z.object({
         kind: z.enum(['press', 'demo', 'drive', 'instagram', 'spotify', 'youtube', 'other']),
       })
     )
+    .max(30)
     .default([]),
 })
 

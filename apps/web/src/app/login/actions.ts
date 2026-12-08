@@ -9,7 +9,7 @@ import {writeAuditLog} from '@/lib/server/audit'
 import {normalizeIdentityEmail, hashIdentityParts} from '@/lib/server/identity'
 import {logServerWarning} from '@/lib/server/log'
 import {getServerActionRequestContext} from '@/lib/server/request-context'
-import {consumeRateLimit, RATE_LIMIT_POLICIES} from '@/lib/server/rate-limit'
+import {consumeRateLimit, RATE_LIMIT_POLICIES, type RateLimitStatus} from '@/lib/server/rate-limit'
 import {createClient} from '@/lib/supabase/server'
 
 function getCredentials(formData: FormData) {
@@ -47,6 +47,11 @@ function buildAuthCallbackUrl(returnTo: string) {
   return callbackUrl
 }
 
+/** R-5: distingue límite alcanzado (429) de servicio caído (503) sin exponer detalles internos. */
+function rateLimitMessageCode(result: {status: RateLimitStatus}) {
+  return result.status === 'unavailable' ? 'login-unavailable' : 'login-rate-limited'
+}
+
 export async function signIn(formData: FormData) {
   const returnTo = resolveReturnTo(formData)
   const requestContext = await getServerActionRequestContext()
@@ -62,10 +67,10 @@ export async function signIn(formData: FormData) {
 
   const {email, password} = credentials
   const normalizedEmail = normalizeIdentityEmail(email)
-  const rateLimitResult = await consumeRateLimit(RATE_LIMIT_POLICIES.login, [
-    requestContext.ip,
-    normalizedEmail,
-  ])
+  const emailRateLimit = await consumeRateLimit(RATE_LIMIT_POLICIES.loginByEmail, [normalizedEmail])
+  const rateLimitResult = emailRateLimit.allowed
+    ? await consumeRateLimit(RATE_LIMIT_POLICIES.login, [requestContext.ip, normalizedEmail])
+    : emailRateLimit
 
   if (!rateLimitResult.allowed) {
     logServerWarning('rate_limit.blocked', {
@@ -75,7 +80,7 @@ export async function signIn(formData: FormData) {
       requestId: requestContext.requestId,
       retryAfterSeconds: rateLimitResult.retryAfterSeconds,
     })
-    redirectWithMessage('login-rate-limited', returnTo)
+    redirectWithMessage(rateLimitMessageCode(rateLimitResult), returnTo)
   }
 
   const supabase = await createClient()
@@ -135,7 +140,7 @@ export async function signInWithGoogle(formData: FormData) {
       requestId: requestContext.requestId,
       retryAfterSeconds: rateLimitResult.retryAfterSeconds,
     })
-    redirectWithMessage('login-rate-limited', returnTo)
+    redirectWithMessage(rateLimitMessageCode(rateLimitResult), returnTo)
   }
 
   const supabase = await createClient()
@@ -194,7 +199,7 @@ export async function signUp(formData: FormData) {
       requestId: requestContext.requestId,
       retryAfterSeconds: rateLimitResult.retryAfterSeconds,
     })
-    redirectWithMessage('login-rate-limited', returnTo)
+    redirectWithMessage(rateLimitMessageCode(rateLimitResult), returnTo)
   }
 
   const supabase = await createClient()

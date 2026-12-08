@@ -26,7 +26,6 @@ import {
   type ArrayCollection,
   type BandEditorGalleryItem,
   type BandEditorImages,
-  type BandEditorInternalKitLink,
   type BandEditorMember,
   type BandEditorShow,
   type BandEditorSpotifyPlaylist,
@@ -407,6 +406,7 @@ export function BandEditorForm({
   initialImages,
   previewBandBase,
   initialServerSavedAt,
+  initialSyncPending = false,
   routeSection = 'overview',
   canManage = false,
 }: {
@@ -415,6 +415,7 @@ export function BandEditorForm({
   initialImages: BandEditorImages
   previewBandBase?: PublicBand | null
   initialServerSavedAt?: string | null
+  initialSyncPending?: boolean
   routeSection?: SiteEditorSectionKey
   canManage?: boolean
 }) {
@@ -430,6 +431,8 @@ export function BandEditorForm({
   const [baselineValues, setBaselineValues] = useState(initialValues)
   const [isSaving, setIsSaving] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  // SEC-2a: nombre, slug o estado guardados en Supabase pero todavía no publicados en Sanity.
+  const [syncPending, setSyncPending] = useState(initialSyncPending)
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(initialServerSavedAt || null)
   const [lastRestoredDraftAt, setLastRestoredDraftAt] = useState<string | null>(null)
   const [ignoredDraftAt, setIgnoredDraftAt] = useState<string | null>(null)
@@ -750,21 +753,6 @@ export function BandEditorForm({
     notifyArrayItemAdded(itemKey, 'Imagen agregada a la galeria.')
   }
 
-  const handleAddInternalKitLink = () => {
-    const itemKey = createBandEditorKey('kit')
-    setValues((current) =>
-      appendArrayItem(current, 'internalKit.keyLinks', {
-        _key: itemKey,
-        label: '',
-        url: '',
-        kind: 'other',
-      } satisfies BandEditorInternalKitLink)
-    )
-    clearStructuralErrors()
-    setSubmitError(null)
-    notifyArrayItemAdded(itemKey, 'Link interno agregado.')
-  }
-
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setIsSaving(true)
@@ -781,6 +769,9 @@ export function BandEditorForm({
           ? 'Revisa los campos marcados y corrige los errores antes de guardar.'
           : body?.message || 'No se pudo guardar la banda.'
       setSubmitError(message)
+      if (body?.pendingPublication) {
+        setSyncPending(true)
+      }
       pushToast('error', message)
       setIsSaving(false)
       return
@@ -789,6 +780,7 @@ export function BandEditorForm({
     setFieldErrors({})
     setSavedArrayItems(buildSavedArrayItems(values))
     setBaselineValues(values)
+    setSyncPending(false)
     setLastSavedAt(body?.band?.syncedAt || new Date().toISOString())
     setLastRestoredDraftAt(null)
     setIgnoredDraftAt(null)
@@ -1016,12 +1008,23 @@ export function BandEditorForm({
                   Vista previa
                 </button>
               ) : null}
+              {syncPending ? (
+                <p className="muted" role="status">
+                  Pendiente de publicar
+                </p>
+              ) : null}
               <button
                 className="button button--primary editor-savebar__button"
-                disabled={isSaving || !hasPendingChanges}
+                disabled={isSaving || (!hasPendingChanges && !syncPending)}
                 type="submit"
               >
-                {isSaving ? 'Guardando...' : hasPendingChanges ? 'Guardar cambios' : 'Sin cambios'}
+                {isSaving
+                  ? 'Guardando...'
+                  : hasPendingChanges || syncPending
+                    ? hasPendingChanges
+                      ? 'Guardar cambios'
+                      : 'Publicar cambios pendientes'
+                    : 'Sin cambios'}
               </button>
             </div>
           </div>
@@ -2497,153 +2500,16 @@ export function BandEditorForm({
       </div>
 
       <div className={isOverviewRoute ? 'editor-desktop-only' : undefined} hidden={effectiveEditorMode !== 'kit'} aria-hidden={effectiveEditorMode !== 'kit'}>
+        {/* SEC-4: el kit interno es privado y vive en Supabase. Se edita solo desde el Centro de prensa. */}
         <div className="form-section" id="editor-internal-kit">
-          <div className="row-actions row-actions--split">
-            <SectionHeading
-              title="Kit interno"
-              description="Resumen, contacto y links privados para ordenar la biblioteca interna de la banda."
-              state={internalKitState}
-            />
-            <button className="button button--primary" type="button" onClick={handleAddInternalKitLink}>
-              Agregar link
-            </button>
-          </div>
-          <div className="form-grid">
-            <label className="form-field form-field--full">
-              <span className="form-label">Resumen corto</span>
-              <textarea
-                className={getFieldClassName('form-textarea', getErrorsForField('internalKit.shortPitch').length > 0)}
-                name="internalKit.shortPitch"
-                value={values.internalKit.shortPitch || ''}
-                onChange={handleChange}
-              />
-              <FieldError errors={getErrorsForField('internalKit.shortPitch')} />
-            </label>
-            <label className="form-field">
-              <span className="form-label">Nombre de contacto</span>
-              <input
-                className={getFieldClassName('form-input', getErrorsForField('internalKit.contactName').length > 0)}
-                name="internalKit.contactName"
-                value={values.internalKit.contactName || ''}
-                onChange={handleChange}
-              />
-              <FieldError errors={getErrorsForField('internalKit.contactName')} />
-            </label>
-            <label className="form-field">
-              <span className="form-label">Email de contacto</span>
-              <input
-                className={getFieldClassName('form-input', getErrorsForField('internalKit.contactEmail').length > 0)}
-                name="internalKit.contactEmail"
-                value={values.internalKit.contactEmail || ''}
-                onChange={handleChange}
-              />
-              <FieldError errors={getErrorsForField('internalKit.contactEmail')} />
-            </label>
-            <label className="form-field">
-              <span className="form-label">Telefono de contacto</span>
-              <input
-                className={getFieldClassName('form-input', getErrorsForField('internalKit.contactPhone').length > 0)}
-                name="internalKit.contactPhone"
-                value={values.internalKit.contactPhone || ''}
-                onChange={handleChange}
-              />
-              <FieldError errors={getErrorsForField('internalKit.contactPhone')} />
-            </label>
-            <label className="form-field form-field--full">
-              <span className="form-label">Notas internas</span>
-              <textarea
-                className={getFieldClassName('form-textarea', getErrorsForField('internalKit.bookingNotes').length > 0)}
-                name="internalKit.bookingNotes"
-                value={values.internalKit.bookingNotes || ''}
-                onChange={handleChange}
-              />
-              <FieldError errors={getErrorsForField('internalKit.bookingNotes')} />
-            </label>
-          </div>
-          <div className="array-list">
-            {values.internalKit.keyLinks.map((link, index) => {
-              const basePath = `internalKit.keyLinks.${index}`
-              const itemState = resolveArrayItemState({
-                item: link,
-                baselineItems: baselineValues.internalKit.keyLinks,
-                fieldErrors,
-                pathPrefix: basePath,
-              })
-              const itemNotice = getPendingArrayNotice(itemState)
-
-              return (
-                <section
-                  className={`array-item array-item--nested array-item--${itemState}`}
-                  data-array-item-key={link._key}
-                  key={link._key}
-                >
-                  <div className="row-actions row-actions--split">
-                    <div className="array-item__header">
-                      <h4 className="array-item__title">Link interno {index + 1}</h4>
-                      <StatusBadge state={itemState} />
-                    </div>
-                    <ArrayItemActions
-                      onMoveUp={() => {
-                        setValues((current) => moveArrayItem(current, 'internalKit.keyLinks', index, -1))
-                        clearStructuralErrors()
-                      }}
-                      onMoveDown={() => {
-                        setValues((current) => moveArrayItem(current, 'internalKit.keyLinks', index, 1))
-                        clearStructuralErrors()
-                      }}
-                      onRemove={() => {
-                        setValues((current) => removeArrayItem(current, 'internalKit.keyLinks', index))
-                        clearStructuralErrors()
-                      }}
-                      isFirst={index === 0}
-                      isLast={index === values.internalKit.keyLinks.length - 1}
-                    />
-                  </div>
-                  {itemNotice ? <InlineNotice tone={itemNotice.tone} message={itemNotice.message} /> : null}
-                  <div className="form-grid">
-                    <label className="form-field">
-                      <span className="form-label">Etiqueta</span>
-                      <input
-                        className={getFieldClassName('form-input', getErrorsForField(`${basePath}.label`).length > 0)}
-                        name={`${basePath}.label`}
-                        value={link.label}
-                        onChange={handleChange}
-                      />
-                      <FieldError errors={getErrorsForField(`${basePath}.label`)} />
-                    </label>
-                    <label className="form-field">
-                      <span className="form-label">Tipo</span>
-                      <select
-                        className={getFieldClassName('form-select', getErrorsForField(`${basePath}.kind`).length > 0)}
-                        name={`${basePath}.kind`}
-                        value={link.kind}
-                        onChange={handleChange}
-                      >
-                        <option value="press">Press</option>
-                        <option value="demo">Demo</option>
-                        <option value="drive">Drive</option>
-                        <option value="instagram">Instagram</option>
-                        <option value="spotify">Spotify</option>
-                        <option value="youtube">YouTube</option>
-                        <option value="other">Other</option>
-                      </select>
-                      <FieldError errors={getErrorsForField(`${basePath}.kind`)} />
-                    </label>
-                    <label className="form-field form-field--full">
-                      <span className="form-label">URL</span>
-                      <input
-                        className={getFieldClassName('form-input', getErrorsForField(`${basePath}.url`).length > 0)}
-                        name={`${basePath}.url`}
-                        value={link.url}
-                        onChange={handleChange}
-                      />
-                      <FieldError errors={getErrorsForField(`${basePath}.url`)} />
-                    </label>
-                  </div>
-                </section>
-              )
-            })}
-          </div>
+          <SectionHeading
+            title="Kit interno"
+            description="El resumen, los contactos y los links privados ahora se guardan de forma privada en el Centro de prensa."
+            state={internalKitState}
+          />
+          <Link className="button button--primary" href={`/dashboard/bands/${bandId}/press-kit`}>
+            Abrir Centro de prensa
+          </Link>
         </div>
       </div>
         </div>

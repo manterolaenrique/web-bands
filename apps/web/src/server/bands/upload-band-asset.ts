@@ -101,8 +101,8 @@ export async function uploadBandAsset(
     if (shouldUpdateBandDocumentId(typedBandRow, documentId)) {
       const {error: updateError} = await supabase
         .from('bands')
+        // SEC-3c: la columna no es editable por los usuarios; el trigger bands_guard la normaliza.
         .update({
-          sanity_document_id: documentId,
           updated_at: new Date().toISOString(),
         })
         .eq('id', typedBandRow.id)

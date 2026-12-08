@@ -252,8 +252,18 @@ describe('toSanityBandPatch', () => {
     expect(patch.featuredRelease?.coverImage?.asset?._ref).toBe('image-cover-1-jpg')
     expect(patch.gallerySection?.items?.[0]?.image?.asset?._ref).toBe('image-gallery-1-jpg')
     expect(patch.seo.palabras_clave).toEqual(['metal argentino', 'doom', 'show en vivo'])
-    expect(patch.internalKit?.bioShort).toBe('Bio corta privada.')
-    expect(patch.internalKit?.shareNotes).toBe('Texto listo para enviar por mail o WhatsApp.')
+  })
+
+  it('never writes the private press kit to the public Sanity dataset (SEC-4)', () => {
+    const parsed = bandUpdateSchema.parse(validPayload)
+    const patch = toSanityBandPatch(parsed) as Record<string, unknown>
+    const patchSet = toSanityBandSet(parsed)
+
+    expect(parsed.internalKit.bioShort).toBe('Bio corta privada.')
+    expect(patch).not.toHaveProperty('internalKit')
+    expect(Object.keys(patchSet).filter((key) => key.startsWith('internalKit'))).toEqual([])
+    expect(JSON.stringify(patchSet)).not.toContain('Bio corta privada.')
+    expect(toSanityBandUnset(parsed)).toContain('internalKit')
   })
 
   it('creates dotted Sanity set paths and preserves nested arrays with image refs', () => {
@@ -310,7 +320,6 @@ describe('toSanityBandPatch', () => {
     expect(patchSet).not.toHaveProperty('hero')
     expect(patchSet).not.toHaveProperty('contacto')
     expect(patchSet['seo.palabras_clave']).toEqual(['metal argentino', 'doom', 'show en vivo'])
-    expect(patchSet['internalKit.bioLong']).toBe('Bio larga privada para el centro de prensa.')
   })
 
   it('creates unset paths for optional fields cleared in the dashboard', () => {
