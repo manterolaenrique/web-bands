@@ -1,5 +1,4 @@
-import {readFileSync} from 'node:fs'
-import {basename, extname, join} from 'node:path'
+import {basename, extname} from 'node:path'
 
 import {expect, test, type Page, type Response} from '@playwright/test'
 import {createClient as createSupabaseClient} from '@supabase/supabase-js'
@@ -10,22 +9,6 @@ const fixtureState = loadE2EFixture()
 const fixture = fixtureState.ready ? fixtureState.fixture : null
 const audioFilePath = process.env.E2E_AUDIO_FILE?.trim() || null
 
-function loadEnvFile() {
-  const envPath = join(process.cwd(), '.env.local')
-  const envText = readFileSync(envPath, 'utf8')
-
-  return Object.fromEntries(
-    envText
-      .split(/\r?\n/)
-      .filter((line) => line.trim().length > 0 && !line.trim().startsWith('#'))
-      .map((line) => {
-        const delimiterIndex = line.indexOf('=')
-        return [line.slice(0, delimiterIndex), line.slice(delimiterIndex + 1)]
-      })
-  )
-}
-
-const env = loadEnvFile()
 
 function getVisibleLoginSurface(page: Page) {
   return page.locator('.mobile-auth-screen:visible, .auth-card:visible').first()
@@ -44,8 +27,12 @@ async function loginAsFixtureOwner(page: Page) {
   await expect(page).toHaveURL(/\/dashboard$/)
 }
 
+// Nunca leer .env.local (configuración de producción): ver demos.spec.ts.
 function createCleanupClient() {
-  return createSupabaseClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
+  if (!process.env.WEB_BANDS_E2E_TARGET) {
+    throw new Error('Limpieza E2E bloqueada: el guard de entorno no se ejecutó.')
+  }
+  return createSupabaseClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,

@@ -1,5 +1,3 @@
-import {readFileSync} from 'node:fs'
-import {join} from 'node:path'
 
 import {expect, test, type Page} from '@playwright/test'
 import {createClient as createSupabaseClient} from '@supabase/supabase-js'
@@ -9,25 +7,13 @@ import {loadE2EFixture} from './fixture'
 const fixtureState = loadE2EFixture()
 const fixture = fixtureState.ready ? fixtureState.fixture : null
 
-function loadEnvFile() {
-  const envPath = join(process.cwd(), '.env.local')
-  const envText = readFileSync(envPath, 'utf8')
-
-  return Object.fromEntries(
-    envText
-      .split(/\r?\n/)
-      .filter((line) => line.trim().length > 0 && !line.trim().startsWith('#'))
-      .map((line) => {
-        const delimiterIndex = line.indexOf('=')
-        return [line.slice(0, delimiterIndex), line.slice(delimiterIndex + 1)]
-      })
-  )
-}
-
-const env = loadEnvFile()
-
+// Nunca leer .env.local (configuración de producción). Las variables vienen de .env.e2e.local
+// a través de prepareE2EEnvironment (playwright.config.ts), que ya verificó el entorno.
 function createCleanupClient() {
-  return createSupabaseClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
+  if (!process.env.WEB_BANDS_E2E_TARGET) {
+    throw new Error('Limpieza E2E bloqueada: el guard de entorno no se ejecutó.')
+  }
+  return createSupabaseClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
