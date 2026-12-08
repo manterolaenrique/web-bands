@@ -24,7 +24,8 @@ on:
 
 jobs:
   validate-v2:
-    runs-on: ubuntu-latest
+    # Fijado: Playwright 1.60 no soporta --with-deps en ubuntu 26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
       run:
@@ -71,6 +72,7 @@ jobs:
           version: 2.122.1
 
       - name: Start local Supabase stack
+        id: supabase_start
         working-directory: .
         run: supabase start
 
@@ -109,6 +111,6 @@ jobs:
         run: npm run test:e2e:strict
 
       - name: Stop local Supabase stack
-        if: always()
+        if: always() && steps.supabase_start.outcome == 'success'
         working-directory: .
         run: supabase stop --no-backup
