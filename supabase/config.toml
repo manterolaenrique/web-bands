@@ -17,6 +17,11 @@ otp_length = 8
 enroll_enabled = true
 verify_enabled = true
 
+# seed.sql es una plantilla con UUIDs de ejemplo (no es ejecutable tal cual): no se aplica al arrancar.
+# Los datos de prueba los crea scripts/ensure-e2e-fixture.mjs.
+[db.seed]
+enabled = false
+
 [db.pooler]
 default_pool_size = 15
 max_client_conn = 200
